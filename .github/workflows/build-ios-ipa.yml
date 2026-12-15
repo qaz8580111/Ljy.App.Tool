@@ -1,0 +1,118 @@
+name: Build unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.2
+          channel: stable
+          cache: true
+
+      - name: Flutter doctor
+        run: flutter doctor -v
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Precache iOS artifacts
+        run: flutter precache --ios
+
+      # 只做工程配置：生成 Generated.xcconfig / flutter_export_environment.sh / SPM 插件包，不跑 xcodebuild。
+      # 不再直接使用 `flutter build ios --release --no-codesign`：该命令在构建失败且解析不到
+      # 具体 xcresult 问题时只会输出误导性的 "requires a selected Development Team" 兜底提示
+      # （flutter_tools/ios/mac.dart 中 diagnoseXcodeBuildFailure 的 fallback），真实错误被吞掉。
+      - name: Prepare Xcode project
+        env:
+          IOS_BUILD_CONFIG_JSON: ${{ secrets.IOS_BUILD_CONFIG_JSON }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          import tempfile
+          from pathlib import Path
+
+          keys = (
+              'ATTENDANCE_BASE_URL', 'BLOG_BASE_URL', 'LEDGER_BASE_URL',
+              'LEDGER_ASSET_BASE_URL', 'MORTGAGE_BASE_URL', 'READER_BASE_URL',
+              'READER_FALLBACK_COVER_URL', 'SOFT_EXAM_BASE_URL',
+              'ATTENDANCE_API_PREFIX', 'READER_API_PREFIX', 'LEDGER_API_PREFIX',
+              'SOFT_EXAM_API_PREFIX', 'MORTGAGE_API_PREFIX',
+              'BLOG_ARTICLE_API_PREFIX', 'BLOG_FAST_NOTE_API_PREFIX',
+              'BLOG_DIARY_API_PREFIX', 'BLOG_NOTE_TYPE_API_PREFIX',
+              'BLOG_TECH_TYPE_API_PREFIX', 'BLOG_TAG_TYPE_API_PREFIX',
+              'BLOG_FAST_NOTE_TYPE_API_PREFIX',
+          )
+          raw = os.environ.pop('IOS_BUILD_CONFIG_JSON', '')
+          if not raw.strip():
+              raise SystemExit('::error::缺少仓库 Secret IOS_BUILD_CONFIG_JSON')
+          try:
+              config = json.loads(raw)
+          except ValueError:
+              raise SystemExit('::error::IOS_BUILD_CONFIG_JSON 不是有效 JSON') from None
+          if not isinstance(config, dict):
+              raise SystemExit('::error::IOS_BUILD_CONFIG_JSON 必须是 JSON 对象')
+          missing = [key for key in keys if not isinstance(config.get(key), str)
+                     or not config[key].strip()]
+          if missing:
+              raise SystemExit('::error::缺少有效配置项：' + ', '.join(missing))
+
+          with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as temp:
+              path = Path(temp) / 'ios-build-config.json'
+              path.write_text(json.dumps({key: config[key] for key in keys}), encoding='utf-8')
+              result = subprocess.run([
+                  'flutter', 'build', 'ios', '--release', '--config-only',
+                  '--no-codesign', f'--dart-define-from-file={path}',
+              ], stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+          if result.returncode:
+              raise SystemExit(f'::error::Flutter 工程配置失败（退出码 {result.returncode}）')
+          PY
+
+      # 直接调用 xcodebuild 并显式关闭签名，产出未签名的 Runner.app。
+      - name: Build iOS (unsigned)
+        run: |
+          if ! xcodebuild \
+            -workspace Runner.xcworkspace \
+            -scheme Runner \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$GITHUB_WORKSPACE/build/ios_ci" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            build >/dev/null 2>&1; then
+            echo '::error::Xcode 构建失败；原始输出可能含编译配置，请在本地复现。'
+            exit 1
+          fi
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP="build/ios_ci/Build/Products/Release-iphoneos/Runner.app"
+          test -d "$APP"
+          rm -rf build/ipa
+          mkdir -p build/ipa/Payload
+          cp -R "$APP" build/ipa/Payload/
+          cd build/ipa
+          zip -qry LjyApp.ipa Payload
+          unzip -l LjyApp.ipa | head -n 30
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: LjyApp-unsigned-ipa
+          path: build/ipa/LjyApp.ipa
+          if-no-files-found: error

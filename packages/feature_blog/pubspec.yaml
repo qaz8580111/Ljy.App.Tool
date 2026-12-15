@@ -1,0 +1,30 @@
+name: feature_blog
+description: 满灵 · 个人博客业务模块（博文 / 随笔 / 日志 / 分类管理）。
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.14.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.12.0
+  cupertino_ui: ^1.1.7
+  http: ^1.6.0
+  flutter_html: ^3.0.0
+  flutter_quill: ^11.6.0
+  flutter_quill_delta_from_html: ^1.5.3
+  url_launcher: ^6.3.0
+
+  app_core:
+    path: ../app_core
+  app_ui:
+    path: ../app_ui
+  business_api:
+    path: ../business_api
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0

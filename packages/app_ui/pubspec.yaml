@@ -1,0 +1,13 @@
+name: app_ui
+description: 基础组件层：iOS 风格主题与通用 UI 组件。
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.14.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.12.0
+  cupertino_ui: ^1.1.7

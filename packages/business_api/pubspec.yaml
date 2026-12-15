@@ -1,0 +1,7 @@
+name: business_api
+description: 业务契约层：跨模块公开的 URL 路由契约与领域事件。
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.14.2

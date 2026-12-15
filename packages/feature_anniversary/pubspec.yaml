@@ -1,0 +1,24 @@
+name: feature_anniversary
+description: 满灵 · 纪念日业务模块（在一起天数 / 生日与相恋倒计时 / 心动动画）。
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.14.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.12.0
+
+  app_core:
+    path: ../app_core
+  app_ui:
+    path: ../app_ui
+  business_api:
+    path: ../business_api
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0

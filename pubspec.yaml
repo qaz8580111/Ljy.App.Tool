@@ -1,0 +1,57 @@
+name: shelltest
+description: "满灵 - 多业务聚合的 Flutter iOS 超级 App 宿主。"
+publish_to: 'none'
+version: 1.2.1+7
+
+environment:
+  sdk: ^3.14.2
+
+# 宿主只依赖基础层与业务模块的“包边缘”，不直接依赖模块内部实现。
+dependencies:
+  flutter:
+    sdk: flutter
+  # 中文本地化：未接入时 CupertinoNavigationBar 的返回文案会回落成英文 “Back”。
+  flutter_localizations:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  material_ui: ^1.12.0
+  cupertino_ui: ^1.1.7
+  go_router: ^18.1.5
+  shared_preferences: ^2.3.0
+  crypto: ^3.0.8
+  package_info_plus: ^8.3.0
+
+  app_core:
+    path: packages/app_core
+  app_ui:
+    path: packages/app_ui
+  business_api:
+    path: packages/business_api
+  feature_reader:
+    path: packages/feature_reader
+  feature_attendance:
+    path: packages/feature_attendance
+  feature_blog:
+    path: packages/feature_blog
+  feature_ledger:
+    path: packages/feature_ledger
+  feature_anniversary:
+    path: packages/feature_anniversary
+  feature_mortgage:
+    path: packages/feature_mortgage
+  feature_soft_exam:
+    path: packages/feature_soft_exam
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+# flutter_html 3.0.0 调用了 html 包内部的顶层 matches()，该函数在 html 0.15.7
+# 中被移除（patch 版本破坏性变更），导致 iOS 内核编译报 "Method not found: 'matches'"。
+# 锁定到仍提供该 API 的 0.15.6；flutter_html 修复后可删除本段。
+dependency_overrides:
+  html: 0.15.6
+
+flutter:
+  uses-material-design: true

@@ -1,0 +1,22 @@
+name: feature_reader
+description: 小说阅读业务模块：书架、搜索与沉浸式阅读器。
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.14.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.12.0
+  cupertino_ui: ^1.1.7
+  http: ^1.6.0
+  shared_preferences: ^2.3.0
+
+  app_core:
+    path: ../app_core
+  app_ui:
+    path: ../app_ui
+  business_api:
+    path: ../business_api

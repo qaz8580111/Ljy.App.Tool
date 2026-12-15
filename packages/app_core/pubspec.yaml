@@ -1,0 +1,13 @@
+name: app_core
+description: 基础组件层：模块协议、服务定位、路由抽象、事件总线与宿主桥接。
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.14.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  get_it: ^9.3.0
+  package_info_plus: ^8.3.0
