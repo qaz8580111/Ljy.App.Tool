@@ -15,7 +15,7 @@ class ReaderPageTurner {
   final VoidCallback previousPage;
 }
 
-/// 仿真翻页阅读视图：左右滑动分页，首尾哨兵页触发切章。
+/// 仿真翻页阅读视图：只显示正文页，主动拖过首尾边界时切章。
 class ReaderPagedView extends StatefulWidget {
   const ReaderPagedView({
     super.key,
@@ -55,9 +55,12 @@ class _ReaderPagedViewState extends State<ReaderPagedView> {
   ReaderPagination? _pagination;
   String? _layoutKey;
   int _currentPage = 0;
+  double _edgeDrag = 0;
+  bool _startedAtLeadingEdge = false;
+  bool _startedAtTrailingEdge = false;
   bool _changingChapter = false;
-  bool _suppressCallback = false;
   bool _initialBindingDone = false;
+  static const double _chapterDragThreshold = 48;
 
   TextStyle get _style => readerReadingStyle(widget.config, widget.palette);
 
@@ -67,31 +70,6 @@ class _ReaderPagedViewState extends State<ReaderPagedView> {
     '${widget.config.fontSize}',
     '${widget.config.lineHeight}',
   ].join('|');
-  @override
-  void didUpdateWidget(covariant ReaderPagedView oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final bool chapterChanged =
-        oldWidget.content.bookId != widget.content.bookId ||
-        oldWidget.content.chapterIndex != widget.content.chapterIndex;
-    if (chapterChanged) {
-      _changingChapter = false;
-      _currentPage = 0;
-    }
-    if (chapterChanged || oldWidget.config != widget.config) {
-      _resetPagination();
-    }
-  }
-
-  void _resetPagination() {
-    final PageController? old = _pageController;
-    _pageController = null;
-    _pagination = null;
-    _layoutKey = null;
-    if (old != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
-    }
-  }
-
   @override
   void dispose() {
     _pageController?.dispose();
@@ -106,91 +84,95 @@ class _ReaderPagedViewState extends State<ReaderPagedView> {
     );
   }
 
-  void _nextPage() {
+  void _nextPage() => _turnPage(1);
+
+  void _previousPage() => _turnPage(-1);
+
+  void _turnPage(int delta) {
     final PageController? controller = _pageController;
     final ReaderPagination? pagination = _pagination;
-    if (controller == null || pagination == null) return;
-    final int total = pagination.pageCount + 2;
-    final int target = (_currentPage + 1).clamp(1, total - 2);
-    if (target == _currentPage) return;
-    _suppressCallback = true;
-    controller
-        .animateToPage(
-          target,
-          duration: const Duration(milliseconds: 240),
-          curve: Curves.easeOutCubic,
-        )
-        .whenComplete(() => _suppressCallback = false);
-  }
-
-  void _previousPage() {
-    final PageController? controller = _pageController;
-    final ReaderPagination? pagination = _pagination;
-    if (controller == null || pagination == null) return;
-    final int target = (_currentPage - 1).clamp(1, pagination.pageCount);
-    if (target == _currentPage) return;
-    _suppressCallback = true;
-    controller
-        .animateToPage(
-          target,
-          duration: const Duration(milliseconds: 240),
-          curve: Curves.easeOutCubic,
-        )
-        .whenComplete(() => _suppressCallback = false);
-  }
-
-  Future<void> _triggerNextChapter() async {
-    if (_changingChapter) return;
-    _changingChapter = true;
-    final bool ok = await widget.onNextChapter();
-    _changingChapter = false;
-    if (!ok && mounted) {
-      _jumpToPage(_pagination?.pageCount ?? 1);
+    if (!mounted ||
+        _changingChapter ||
+        controller == null ||
+        !controller.hasClients ||
+        pagination == null ||
+        pagination.isEmpty) {
+      return;
     }
-  }
-
-  Future<void> _triggerPreviousChapter() async {
-    if (_changingChapter) return;
-    _changingChapter = true;
-    final bool ok = await widget.onPreviousChapter();
-    _changingChapter = false;
-    if (!ok && mounted) {
-      _jumpToPage(1);
-    }
-  }
-
-  void _jumpToPage(int page) {
-    final PageController? controller = _pageController;
-    if (controller == null || !controller.hasClients) return;
-    _suppressCallback = true;
-    controller.jumpToPage(page);
+    final int target = (_currentPage + delta).clamp(
+      0,
+      pagination.pageCount - 1,
+    );
+    if (target == _currentPage) return;
     unawaited(
-      Future<void>.delayed(
-        const Duration(milliseconds: 80),
-        () => _suppressCallback = false,
+      controller.animateToPage(
+        target,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
       ),
     );
-    _currentPage = page - 1;
-    setState(() {});
   }
 
-  void _onPageChanged(int rawPage) {
-    final ReaderPagination? pagination = _pagination;
-    if (pagination == null) return;
-    if (_suppressCallback) return;
+  bool _onScroll(ScrollNotification notification, PageController controller) {
+    if (notification.depth != 0 || !identical(controller, _pageController)) {
+      return false;
+    }
+    if (notification is ScrollStartNotification) {
+      final ScrollMetrics metrics = notification.metrics;
+      _edgeDrag = 0;
+      _startedAtLeadingEdge =
+          notification.dragDetails != null && metrics.extentBefore < 0.5;
+      _startedAtTrailingEdge =
+          notification.dragDetails != null && metrics.extentAfter < 0.5;
+    } else if (notification is OverscrollNotification &&
+        notification.dragDetails != null) {
+      final double delta = notification.overscroll;
+      if ((delta < 0 && _startedAtLeadingEdge) ||
+          (delta > 0 && _startedAtTrailingEdge)) {
+        _edgeDrag += delta;
+      }
+    } else if (notification is ScrollUpdateNotification &&
+        notification.dragDetails != null) {
+      _edgeDrag = 0;
+    } else if (notification is ScrollEndNotification) {
+      final double drag = _edgeDrag;
+      _edgeDrag = 0;
+      _startedAtLeadingEdge = false;
+      _startedAtTrailingEdge = false;
+      if (!_changingChapter && drag.abs() >= _chapterDragThreshold) {
+        // 一次手势只切一章；从倒数第二页滑到末页不算切章。
+        scheduleMicrotask(() {
+          if (mounted && identical(controller, _pageController)) {
+            unawaited(_switchChapter(previous: drag < 0));
+          }
+        });
+      }
+    }
+    return false;
+  }
 
-    if (rawPage == 0) {
-      unawaited(_triggerPreviousChapter());
+  Future<void> _switchChapter({required bool previous}) async {
+    if (_changingChapter) return;
+    _changingChapter = true;
+    bool switched = false;
+    try {
+      switched = await (previous
+          ? widget.onPreviousChapter()
+          : widget.onNextChapter());
+    } finally {
+      // 成功时由新章节的视图接管，旧视图不再响应手势。
+      if (!switched) _changingChapter = false;
+    }
+  }
+
+  void _onPageChanged(int page, PageController controller) {
+    if (_changingChapter ||
+        !identical(controller, _pageController) ||
+        page == _currentPage) {
       return;
     }
-    if (rawPage == pagination.pageCount + 1) {
-      unawaited(_triggerNextChapter());
-      return;
-    }
-
-    _currentPage = rawPage - 1;
-    widget.onPageChanged(_currentPage);
-    setState(() {});
+    setState(() => _currentPage = page);
+    widget.onPageChanged(page);
   }
 
   @override
@@ -206,31 +188,38 @@ class _ReaderPagedViewState extends State<ReaderPagedView> {
 
         final ReaderPagination pagination = _pagination!;
         final PageController controller = _pageController!;
-        final int totalPages = pagination.pageCount + 2;
-
         return Column(
           children: <Widget>[
             Expanded(
-              child: PageView.builder(
-                controller: controller,
-                itemCount: totalPages,
-                onPageChanged: _onPageChanged,
-                itemBuilder: (BuildContext context, int index) {
-                  if (index == 0 || index == totalPages - 1) {
-                    return const SizedBox.shrink();
-                  }
-                  final ReaderPageSlice slice = pagination.pages[index - 1];
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: _horizontalPadding,
-                      vertical: _verticalPadding,
-                    ),
-                    child: Align(
-                      alignment: Alignment.topLeft,
-                      child: Text(slice.text, style: _style),
-                    ),
-                  );
-                },
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (notification) =>
+                    _onScroll(notification, controller),
+                child: PageView.builder(
+                  key: ObjectKey(controller),
+                  controller: controller,
+                  // 统一边界行为：只收集手指拖动的 Overscroll，不把 iOS 回弹当成切章。
+                  physics: const ClampingScrollPhysics(
+                    parent: AlwaysScrollableScrollPhysics(),
+                  ),
+                  itemCount: pagination.isEmpty ? 1 : pagination.pageCount,
+                  onPageChanged: (page) => _onPageChanged(page, controller),
+                  itemBuilder: (BuildContext context, int index) {
+                    if (pagination.isEmpty) {
+                      return const Center(child: Text('本章暂无正文'));
+                    }
+                    final ReaderPageSlice slice = pagination.pages[index];
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: _horizontalPadding,
+                        vertical: _verticalPadding,
+                      ),
+                      child: Align(
+                        alignment: Alignment.topLeft,
+                        child: Text(slice.text, style: _style),
+                      ),
+                    );
+                  },
+                ),
               ),
             ),
             SizedBox(
@@ -253,7 +242,9 @@ class _ReaderPagedViewState extends State<ReaderPagedView> {
                       ),
                     ),
                     Text(
-                      '${_currentPage + 1}/${pagination.pageCount}',
+                      pagination.isEmpty
+                          ? '0/0'
+                          : '${_currentPage + 1}/${pagination.pageCount}',
                       style: TextStyle(
                         fontSize: 12,
                         color: widget.palette.secondary,
@@ -287,15 +278,14 @@ class _ReaderPagedViewState extends State<ReaderPagedView> {
       size: size,
     );
 
-    final int maxPage = pagination.pageCount == 0
-        ? 0
-        : pagination.pageCount - 1;
-    final int basePage = _pagination == null
-        ? widget.restorePageIndex.clamp(0, maxPage)
-        : _currentPage.clamp(0, maxPage);
-
+    final int maxPage = pagination.isEmpty ? 0 : pagination.pageCount - 1;
     final bool openAtEnd = _pagination == null && widget.openAtLastPage;
-    final int initialRawPage = openAtEnd ? maxPage + 1 : basePage + 1;
+    final int initialPage = openAtEnd
+        ? maxPage
+        : (_pagination == null ? widget.restorePageIndex : _currentPage).clamp(
+            0,
+            maxPage,
+          );
 
     final PageController? old = _pageController;
     if (old != null) {
@@ -305,16 +295,15 @@ class _ReaderPagedViewState extends State<ReaderPagedView> {
     _pagination = pagination;
     _layoutKey = key;
     final PageController controller = PageController(
-      initialPage: initialRawPage,
+      initialPage: initialPage,
       keepPage: false,
     );
     _pageController = controller;
-    _currentPage = (initialRawPage - 1).clamp(0, maxPage);
-    if (openAtEnd) {
-      final int initialPage = _currentPage;
+    _currentPage = initialPage;
+    if (openAtEnd || initialPage != widget.restorePageIndex) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && identical(_pageController, controller)) {
-          widget.onPageChanged(initialPage);
+          widget.onPageChanged(_currentPage);
         }
       });
     }

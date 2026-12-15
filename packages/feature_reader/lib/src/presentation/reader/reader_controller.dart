@@ -15,7 +15,10 @@ enum ReaderStatus { initial, loading, ready, error, unauthorized }
 /// 恢复点：首次进入某章时要跳到的页码 / 滚动偏移。
 @immutable
 class ReaderRestorePoint {
-  const ReaderRestorePoint({required this.pageIndex, required this.scrollOffset});
+  const ReaderRestorePoint({
+    required this.pageIndex,
+    required this.scrollOffset,
+  });
 
   final int pageIndex;
   final double scrollOffset;
@@ -56,6 +59,7 @@ class ReaderController extends ChangeNotifier {
   String? contentError;
   bool contentLoading = false;
 
+  int _contentLoadId = 0;
   int _position = 0;
   int _pageIndex = 0;
   double _scrollOffset = 0;
@@ -78,7 +82,9 @@ class ReaderController extends ChangeNotifier {
   bool get hasNextChapter => _position < chapters.length - 1;
 
   ReaderChapter? get currentChapter =>
-      (_position >= 0 && _position < chapters.length) ? chapters[_position] : null;
+      (_position >= 0 && _position < chapters.length)
+      ? chapters[_position]
+      : null;
 
   Future<void> initialize() async {
     final String? token = auth.userId;
@@ -96,8 +102,10 @@ class ReaderController extends ChangeNotifier {
     _openedBook = repository.readBookSnapshot(bookId);
 
     try {
-      final ReaderChaptersResult result =
-          await repository.loadChapters(token: token, bookId: bookId);
+      final ReaderChaptersResult result = await repository.loadChapters(
+        token: token,
+        bookId: bookId,
+      );
       chapters = result.chapters;
       if (chapters.isEmpty) {
         throw const ReaderParseException('目录为空，暂无可读章节');
@@ -118,7 +126,8 @@ class ReaderController extends ChangeNotifier {
         if (recordedPosition != null) {
           position = recordedPosition;
         } else if (progress != null) {
-          position = _positionOfUrl(progress.chapterUrl) ??
+          position =
+              _positionOfUrl(progress.chapterUrl) ??
               _positionOf(progress.chapterIndex);
         }
       }
@@ -127,8 +136,8 @@ class ReaderController extends ChangeNotifier {
         final ReaderChapter selected = chapters[position];
         final bool sameChapter =
             (progress.chapterUrl != null && progress.chapterUrl!.isNotEmpty)
-                ? progress.chapterUrl == selected.chapterUrl
-                : progress.chapterIndex == selected.chapterIndex;
+            ? progress.chapterUrl == selected.chapterUrl
+            : progress.chapterIndex == selected.chapterIndex;
         if (sameChapter) {
           _restore = progress;
           _pageIndex = progress.pageIndex;
@@ -166,17 +175,10 @@ class ReaderController extends ChangeNotifier {
   }
 
   Future<bool> goToPosition(int position) async {
-    if (chapters.isEmpty) return false;
+    if (chapters.isEmpty || contentLoading) return false;
     final int target = position.clamp(0, chapters.length - 1);
-    if (target == _position && content != null && contentError == null) {
-      return true;
-    }
-    await _persistProgress();
-    _position = target;
-    _pageIndex = 0;
-    _scrollOffset = 0;
-    _restore = null;
-    return _loadContent();
+    if (target == _position && content != null) return true;
+    return _loadContent(targetPosition: target);
   }
 
   Future<bool> nextChapter() async {
@@ -190,7 +192,10 @@ class ReaderController extends ChangeNotifier {
   }
 
   /// 记录当前页 / 滚动偏移，供进度恢复与服务端同步。
-  Future<void> saveReadingProgress({int? pageIndex, double? scrollOffset}) async {
+  Future<void> saveReadingProgress({
+    int? pageIndex,
+    double? scrollOffset,
+  }) async {
     if (pageIndex != null) _pageIndex = pageIndex;
     if (scrollOffset != null) _scrollOffset = scrollOffset;
     await _persistProgress();
@@ -225,9 +230,13 @@ class ReaderController extends ChangeNotifier {
     });
   }
 
-  Future<bool> _loadContent() async {
+  Future<bool> _loadContent({int? targetPosition}) async {
+    if (contentLoading) return false;
     final String? token = auth.userId;
-    final ReaderChapter? chapter = currentChapter;
+    final int position = targetPosition ?? _position;
+    final ReaderChapter? chapter = position < chapters.length
+        ? chapters[position]
+        : null;
     if (token == null) {
       _resetForUnauthorized();
       return false;
@@ -236,7 +245,7 @@ class ReaderController extends ChangeNotifier {
 
     contentLoading = true;
     contentError = null;
-    content = null;
+    final int loadId = ++_contentLoadId;
     notifyListeners();
 
     try {
@@ -246,31 +255,42 @@ class ReaderController extends ChangeNotifier {
         chapterIndex: chapter.chapterIndex,
         chapterUrl: chapter.chapterUrl,
       );
+      if (loadId != _contentLoadId) return false;
+      // 仅在目标正文可用时提交切章，失败仍留在原章。
+      if (position != _position) {
+        _position = position;
+        _pageIndex = 0;
+        _scrollOffset = 0;
+        _restore = null;
+      }
       content = loaded;
-      contentLoading = false;
-      notifyListeners();
-      _markOpened(chapter);
-      // 章节切换后立即落一次本地进度，避免进度滞后一章。
-      await _persistProgress();
-      unawaited(_reportProgress());
-      return true;
     } on ReaderUnauthorizedException catch (exception) {
+      if (loadId != _contentLoadId) return false;
       contentLoading = false;
       status = ReaderStatus.unauthorized;
       error = exception.message;
       notifyListeners();
       return false;
     } on ReaderException catch (exception) {
+      if (loadId != _contentLoadId) return false;
       contentLoading = false;
       contentError = exception.message;
       notifyListeners();
       return false;
     } catch (exception) {
+      if (loadId != _contentLoadId) return false;
       contentLoading = false;
       contentError = '章节加载失败：$exception';
       notifyListeners();
       return false;
     }
+    contentLoading = false;
+    notifyListeners();
+    _markOpened(chapter);
+    // 保存进度不阻塞新一章的交互，也不把写入失败当成正文加载失败。
+    unawaited(_persistProgress().catchError((Object _) {}));
+    unawaited(_reportProgress());
+    return true;
   }
 
   Future<void> _persistProgress() async {
@@ -291,8 +311,8 @@ class ReaderController extends ChangeNotifier {
 
   void _markOpened(ReaderChapter chapter) {
     final String name = bookName;
-    final ReaderShelfBook base = _openedBook ??
-        ReaderShelfBook(bookId: bookId, bookName: name);
+    final ReaderShelfBook base =
+        _openedBook ?? ReaderShelfBook(bookId: bookId, bookName: name);
     // 保留封面、类型、服务端更新时间等字段，避免本地记录退化成裸数据。
     final ReaderShelfBook book = base.copyWith(bookName: name);
     _openedBook = book;
@@ -349,11 +369,14 @@ class ReaderController extends ChangeNotifier {
       (ReaderChapter chapter) => chapter.chapterIndex == chapterIndex,
     );
     if (found >= 0) return found;
-    if (chapterIndex >= 0 && chapterIndex < chapters.length) return chapterIndex;
+    if (chapterIndex >= 0 && chapterIndex < chapters.length) {
+      return chapterIndex;
+    }
     return 0;
   }
 
   void _resetForUnauthorized() {
+    ++_contentLoadId;
     status = ReaderStatus.unauthorized;
     chapters = const <ReaderChapter>[];
     content = null;
@@ -375,6 +398,7 @@ class ReaderController extends ChangeNotifier {
 
   @override
   void dispose() {
+    ++_contentLoadId;
     _subscription?.cancel();
     _reportTimer?.cancel();
     _reportTimer = null;

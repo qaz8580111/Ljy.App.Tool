@@ -37,8 +37,9 @@ class ReaderStorage {
   }
 
   Map<String, ReaderProgress> readProgressMap() {
-    final Map<String, dynamic>? json =
-        _decodeMap(_prefs.getString(_progressKey));
+    final Map<String, dynamic>? json = _decodeMap(
+      _prefs.getString(_progressKey),
+    );
     if (json == null) return <String, ReaderProgress>{};
     final Map<String, ReaderProgress> result = <String, ReaderProgress>{};
     json.forEach((String bookId, Object? value) {
@@ -86,6 +87,8 @@ class ReaderStorage {
     await _prefs.setString(_openedKey, jsonEncode(json));
   }
 
+  bool get hasShelfCache => _prefs.containsKey(_shelfKey);
+
   List<ReaderShelfBook> readShelfCache() {
     return readerAsMapList(_decode(_prefs.getString(_shelfKey)))
         .map(ReaderShelfBook.fromJson)
@@ -96,9 +99,7 @@ class ReaderStorage {
   Future<void> writeShelfCache(List<ReaderShelfBook> books) async {
     await _prefs.setString(
       _shelfKey,
-      jsonEncode(
-        books.map((ReaderShelfBook book) => book.toJson()).toList(),
-      ),
+      jsonEncode(books.map((ReaderShelfBook book) => book.toJson()).toList()),
     );
   }
 
@@ -111,8 +112,10 @@ class ReaderStorage {
     await _prefs.setStringList(_hiddenKey, hidden.toList(growable: false));
   }
 
-  Future<void> unhideBook(String bookId) async {
-    final Set<String> hidden = readHiddenBookIds()..remove(bookId);
+  Future<void> unhideBook(String bookId) => unhideBooks(<String>[bookId]);
+
+  Future<void> unhideBooks(Iterable<String> bookIds) async {
+    final Set<String> hidden = readHiddenBookIds()..removeAll(bookIds);
     await _prefs.setStringList(_hiddenKey, hidden.toList(growable: false));
   }
 
@@ -144,8 +147,9 @@ class ReaderStorage {
   /// 服务端书架只回传 `ReadChapter`（章节 Url），没有章节标题，
   /// 需要借助目录缓存把 Url 还原成书架上可展示的章节名。
   Map<String, String> readChapterTitles(String bookId) {
-    final Map<String, dynamic>? json =
-        _decodeMap(_prefs.getString('$_chapterTitlesPrefix$bookId'));
+    final Map<String, dynamic>? json = _decodeMap(
+      _prefs.getString('$_chapterTitlesPrefix$bookId'),
+    );
     if (json == null) return <String, String>{};
     final Map<String, String> result = <String, String>{};
     json.forEach((String url, Object? value) {
@@ -162,10 +166,7 @@ class ReaderStorage {
     Map<String, String> titles,
   ) async {
     if (titles.isEmpty) return;
-    await _prefs.setString(
-      '$_chapterTitlesPrefix$bookId',
-      jsonEncode(titles),
-    );
+    await _prefs.setString('$_chapterTitlesPrefix$bookId', jsonEncode(titles));
   }
 
   Future<void> saveChapterTitle(

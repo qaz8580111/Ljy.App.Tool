@@ -10,7 +10,11 @@ import 'reader_bookshelf_controller.dart';
 
 /// 书架：封面网格、阅读进度、批量本地移除与下拉刷新。
 class ReaderBookshelfPage extends StatefulWidget {
-  const ReaderBookshelfPage({super.key, this.onRequestSearch, this.refreshSignal});
+  const ReaderBookshelfPage({
+    super.key,
+    this.onRequestSearch,
+    this.refreshSignal,
+  });
 
   /// 书架空态「去搜索」的落点：切换到阅读应用的搜索 tab。
   final VoidCallback? onRequestSearch;
@@ -149,20 +153,22 @@ class _ReaderBookshelfPageState extends State<ReaderBookshelfPage> {
         case ReaderShelfStatus.loading:
           return const StateView.loading(message: '正在加载书架…');
         case ReaderShelfStatus.error:
-          return StateView(
-            type: AppStateType.error,
-            message: _controller.error,
-            actionLabel: '重试',
-            onAction: () {
-              _controller.load();
-            },
+          return _buildRefreshableState(
+            StateView(
+              type: AppStateType.error,
+              message: _controller.error,
+              actionLabel: '重试',
+              onAction: _controller.refresh,
+            ),
           );
         case ReaderShelfStatus.ready:
-          return StateView(
-            title: '书架空空如也',
-            message: '搜索一本小说，开始你的阅读之旅。',
-            actionLabel: '去搜索',
-            onAction: _openSearch,
+          return _buildRefreshableState(
+            StateView(
+              title: '书架空空如也',
+              message: '可以下拉刷新，或搜索一本小说开始阅读。',
+              actionLabel: '去搜索',
+              onAction: _openSearch,
+            ),
           );
       }
     }
@@ -188,6 +194,18 @@ class _ReaderBookshelfPageState extends State<ReaderBookshelfPage> {
             onTap: () => _openBook(book),
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildRefreshableState(Widget child) {
+    return RefreshIndicator(
+      onRefresh: _controller.refresh,
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: <Widget>[
+          SliverFillRemaining(hasScrollBody: false, child: child),
+        ],
       ),
     );
   }
@@ -245,12 +263,12 @@ class _ReaderBookTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final String progress = book.lastReadChapterName != null &&
-            book.lastReadChapterName!.isNotEmpty
+    final String progress =
+        book.lastReadChapterName != null && book.lastReadChapterName!.isNotEmpty
         ? '读到 ${book.lastReadChapterName}'
         : (book.lastReadChapterIndex != null
-            ? '读到第 ${book.lastReadChapterIndex! + 1} 章'
-            : ((book.lastReadChapterUrl ?? '').isNotEmpty ? '继续阅读' : '未开始'));
+              ? '读到第 ${book.lastReadChapterIndex! + 1} 章'
+              : ((book.lastReadChapterUrl ?? '').isNotEmpty ? '继续阅读' : '未开始'));
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -272,8 +290,7 @@ class _ReaderBookTile extends StatelessWidget {
                       BuildContext context,
                       Widget child,
                       ImageChunkEvent? progress,
-                    ) =>
-                        progress == null ? child : _CoverFallback(book: book),
+                    ) => progress == null ? child : _CoverFallback(book: book),
                   ),
                   if (editing)
                     Container(
@@ -298,8 +315,11 @@ class _ReaderBookTile extends StatelessWidget {
                           ),
                         ),
                         child: selected
-                            ? const Icon(Icons.check,
-                                size: 15, color: Colors.white)
+                            ? const Icon(
+                                Icons.check,
+                                size: 15,
+                                color: Colors.white,
+                              )
                             : null,
                       ),
                     ),
@@ -338,9 +358,12 @@ class _CoverFallback extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color color = _ReaderBookTile._coverColors[
-        (book.bookId.hashCode & 0x7fffffff) % _ReaderBookTile._coverColors.length];
-    final String initial = book.bookName.isEmpty ? '书' : book.bookName.substring(0, 1);
+    final Color color =
+        _ReaderBookTile._coverColors[(book.bookId.hashCode & 0x7fffffff) %
+            _ReaderBookTile._coverColors.length];
+    final String initial = book.bookName.isEmpty
+        ? '书'
+        : book.bookName.substring(0, 1);
     return Container(
       color: color,
       alignment: Alignment.center,

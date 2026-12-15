@@ -48,13 +48,12 @@ class ReaderRepository {
     required String bookId,
     required String chapterUrl,
     required int page,
-  }) =>
-      api.updateProgress(
-        token: token,
-        bookId: bookId,
-        chapterUrl: chapterUrl,
-        page: page,
-      );
+  }) => api.updateProgress(
+    token: token,
+    bookId: bookId,
+    chapterUrl: chapterUrl,
+    page: page,
+  );
 
   // ---------------------------------------------------------------- 书架
 
@@ -62,7 +61,6 @@ class ReaderRepository {
   ///
   /// 远端失败时优先回落本地缓存；两者都为空才抛出异常。
   Future<ReaderShelfResult> loadShelf({required String token}) async {
-    final Set<String> hidden = storage.readHiddenBookIds();
     List<ReaderShelfBook> remote = const <ReaderShelfBook>[];
     String? warning;
     bool remoteLoaded = false;
@@ -70,6 +68,18 @@ class ReaderRepository {
     try {
       remote = await api.fetchShelf(token: token);
       remoteLoaded = true;
+      if (storage.hasShelfCache) {
+        final Set<String> previousIds = storage
+            .readShelfCache()
+            .map((book) => book.bookId)
+            .toSet();
+        final Set<String> hidden = storage.readHiddenBookIds();
+        // 只恢复服务端从缺席变为存在的书，不撤销仍在服务端的本地移除。
+        final Iterable<String> restored = remote
+            .map((book) => book.bookId)
+            .where((id) => hidden.contains(id) && !previousIds.contains(id));
+        if (restored.isNotEmpty) await storage.unhideBooks(restored);
+      }
       await storage.writeShelfCache(remote);
     } on ReaderException catch (error) {
       remote = storage.readShelfCache();
@@ -80,6 +90,7 @@ class ReaderRepository {
       warning = error.message;
     }
 
+    final Set<String> hidden = storage.readHiddenBookIds();
     final Map<String, ReaderShelfBook> merged = <String, ReaderShelfBook>{};
     for (final ReaderShelfBook book in remote) {
       if (hidden.contains(book.bookId)) continue;
@@ -106,7 +117,9 @@ class ReaderRepository {
     final String? url = book.lastReadChapterUrl;
     if (url == null || url.isEmpty) return book;
     final String? resolved = storage.readChapterTitle(book.bookId, url);
-    return resolved == null ? book : book.copyWith(lastReadChapterName: resolved);
+    return resolved == null
+        ? book
+        : book.copyWith(lastReadChapterName: resolved);
   }
 
   /// 服务端记录与本机记录取“更新时间更晚者”。
@@ -120,7 +133,8 @@ class ReaderRepository {
         remote.lastReadChapterUrl?.isNotEmpty ?? false;
     final DateTime? remoteAt = remote.updateTime;
     final DateTime? localAt = local.lastReadAt;
-    final bool remoteWins = remoteHasPosition &&
+    final bool remoteWins =
+        remoteHasPosition &&
         (localAt == null || (remoteAt != null && remoteAt.isAfter(localAt)));
 
     if (remoteWins) {

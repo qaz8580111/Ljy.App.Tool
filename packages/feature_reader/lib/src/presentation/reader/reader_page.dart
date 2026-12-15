@@ -36,10 +36,10 @@ class _ReaderPageState extends State<ReaderPage> {
   bool _menuVisible = false;
   ReaderPageTurner? _turner;
   int _drawerOpenToken = 0;
-  int? _chapterToOpenAtEnd;
+  ReaderChapter? _chapterToOpenAtEnd;
   bool _switchingChapter = false;
 
-  int? _restoredChapterIndex;
+  ReaderChapter? _restoredChapter;
   int _restoredPageIndex = 0;
   double _restoredOffset = 0;
   double _latestScrollOffset = 0;
@@ -75,15 +75,17 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   int _restorePageFor(ReaderChapter chapter) {
-    if (_restoredChapterIndex != chapter.chapterIndex) {
-      _restoredChapterIndex = chapter.chapterIndex;
+    if (!identical(_restoredChapter, chapter)) {
+      _restoredChapter = chapter;
       final ReaderRestorePoint? point = _controller.restorePointFor(chapter);
       _restoredPageIndex = point?.pageIndex ?? 0;
       _restoredOffset = point?.scrollOffset ?? 0;
       _latestScrollOffset = _restoredOffset;
       if (point != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _controller.clearRestore();
+          if (mounted && identical(_controller.currentChapter, chapter)) {
+            _controller.clearRestore();
+          }
         });
       }
     }
@@ -136,14 +138,17 @@ class _ReaderPageState extends State<ReaderPage> {
 
     _switchingChapter = true;
     _chapterToOpenAtEnd = openAtEnd
-        ? _controller.chapters[_controller.currentPosition - 1].chapterIndex
+        ? _controller.chapters[_controller.currentPosition - 1]
         : null;
     try {
       final bool ok = await (previous
           ? _controller.previousChapter()
           : _controller.nextChapter());
-      if (mounted && !ok && _controller.status == ReaderStatus.ready) {
-        _showChapterMessage(_controller.contentError ?? '章节加载失败');
+      if (!ok) {
+        _chapterToOpenAtEnd = null;
+        if (mounted && _controller.status == ReaderStatus.ready) {
+          _showChapterMessage(_controller.contentError ?? '章节加载失败');
+        }
       }
       return ok;
     } finally {
@@ -229,6 +234,7 @@ class _ReaderPageState extends State<ReaderPage> {
       key: _scaffoldKey,
       backgroundColor: palette.background,
       drawerScrimColor: Colors.black38,
+      drawerEnableOpenDragGesture: config.pageMode != ReaderPageMode.slide,
       drawer: ReaderChapterDrawer(
         chapters: _controller.chapters,
         currentIndex: _controller.currentPosition,
@@ -243,11 +249,14 @@ class _ReaderPageState extends State<ReaderPage> {
             return Stack(
               children: <Widget>[
                 Positioned.fill(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onTapUp: (TapUpDetails details) =>
-                        _handleTap(details, constraints.maxWidth),
-                    child: _buildContent(palette, chapter),
+                  child: IgnorePointer(
+                    ignoring: _controller.contentLoading,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      onTapUp: (TapUpDetails details) =>
+                          _handleTap(details, constraints.maxWidth),
+                      child: _buildContent(palette, chapter),
+                    ),
                   ),
                 ),
                 if (_controller.contentLoading)
@@ -302,14 +311,18 @@ class _ReaderPageState extends State<ReaderPage> {
     }
 
     return ReaderPagedView(
+      key: ObjectKey(chapter),
       content: content,
       config: _controller.config,
       palette: palette,
       chapterLabel: chapter.chapterName,
       restorePageIndex: _restorePageFor(chapter),
-      openAtLastPage: _chapterToOpenAtEnd == chapter.chapterIndex,
+      openAtLastPage: identical(_chapterToOpenAtEnd, chapter),
       onPageChanged: (int page) {
-        _chapterToOpenAtEnd = null;
+        if (!identical(_controller.currentChapter, chapter)) return;
+        if (identical(_chapterToOpenAtEnd, chapter)) {
+          _chapterToOpenAtEnd = null;
+        }
         _restoredPageIndex = page;
         unawaited(_controller.saveReadingProgress(pageIndex: page));
       },
@@ -320,15 +333,17 @@ class _ReaderPageState extends State<ReaderPage> {
   }
 
   double _restoreOffsetFor(ReaderChapter chapter) {
-    if (_restoredChapterIndex != chapter.chapterIndex) {
-      _restoredChapterIndex = chapter.chapterIndex;
+    if (!identical(_restoredChapter, chapter)) {
+      _restoredChapter = chapter;
       final ReaderRestorePoint? point = _controller.restorePointFor(chapter);
       _restoredPageIndex = point?.pageIndex ?? 0;
       _restoredOffset = point?.scrollOffset ?? 0;
       _latestScrollOffset = _restoredOffset;
       if (point != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _controller.clearRestore();
+          if (mounted && identical(_controller.currentChapter, chapter)) {
+            _controller.clearRestore();
+          }
         });
       }
     }
