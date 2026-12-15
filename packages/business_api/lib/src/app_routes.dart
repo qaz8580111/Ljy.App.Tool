@@ -77,6 +77,16 @@ abstract final class AppRoutes {
     return id == null ? base : '$base&id=$id';
   }
 
+  /// 文件业务：模块根路径即文件列表。
+  static const String files = '/files';
+
+  /// 模块内相对路径，`:id` 为文件主键。
+  static const String fileDetailRelative = '/detail/:id';
+
+  /// 构造文件详情深链。
+  static String fileDetailPath(String id) =>
+      '$files/detail/${Uri.encodeComponent(id)}';
+
   /// 理财记账：模块根路径即账单首页。
   static const String ledger = '/ledger';
 

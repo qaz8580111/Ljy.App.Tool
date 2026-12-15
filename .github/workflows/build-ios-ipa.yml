@@ -52,7 +52,7 @@ jobs:
               'BLOG_ARTICLE_API_PREFIX', 'BLOG_FAST_NOTE_API_PREFIX',
               'BLOG_DIARY_API_PREFIX', 'BLOG_NOTE_TYPE_API_PREFIX',
               'BLOG_TECH_TYPE_API_PREFIX', 'BLOG_TAG_TYPE_API_PREFIX',
-              'BLOG_FAST_NOTE_TYPE_API_PREFIX',
+              'BLOG_FAST_NOTE_TYPE_API_PREFIX', 'FILES_BASE_URL',
           )
           raw = os.environ.pop('IOS_BUILD_CONFIG_JSON', '')
           if not raw.strip():

@@ -3,6 +3,7 @@ import 'package:business_api/business_api.dart';
 import 'package:feature_anniversary/feature_anniversary.dart';
 import 'package:feature_attendance/feature_attendance.dart';
 import 'package:feature_blog/feature_blog.dart';
+import 'package:feature_files/feature_files.dart';
 import 'package:feature_ledger/feature_ledger.dart';
 import 'package:feature_mortgage/feature_mortgage.dart';
 import 'package:feature_reader/feature_reader.dart';
@@ -38,6 +39,7 @@ Future<void> bootstrap() async {
       ReaderModule(),
       AttendanceModule(),
       BlogModule(),
+      FilesModule(),
       LedgerModule(),
       AnniversaryModule(),
       MortgageModule(),
