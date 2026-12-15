@@ -1,13 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
 import '../../data/models/reader_chapter.dart';
 import '../../data/models/reader_config.dart';
 import 'reader_palette.dart';
 
-/// 滚动阅读视图：整章连续排版，滚动结束回写进度。
-///
-/// 切章由菜单（上一章 / 下一章）与目录抽屉负责；页尾不再放按钮，
-/// 因为阅读页顶层的点击手势层会拦截正文区域的点击。
+/// 滚动阅读视图：整章连续排版，主动拖过章节边界时可切章。
 class ReaderScrollView extends StatefulWidget {
   const ReaderScrollView({
     super.key,
@@ -17,6 +16,8 @@ class ReaderScrollView extends StatefulWidget {
     required this.chapterLabel,
     required this.restoreOffset,
     required this.onOffsetChanged,
+    required this.onPreviousChapter,
+    required this.onNextChapter,
   });
 
   final ReaderChapterContent content;
@@ -25,6 +26,8 @@ class ReaderScrollView extends StatefulWidget {
   final String chapterLabel;
   final double restoreOffset;
   final ValueChanged<double> onOffsetChanged;
+  final Future<bool> Function() onPreviousChapter;
+  final Future<bool> Function() onNextChapter;
 
   @override
   State<ReaderScrollView> createState() => _ReaderScrollViewState();
@@ -34,6 +37,9 @@ class _ReaderScrollViewState extends State<ReaderScrollView> {
   static const String _indent = '\u3000\u3000';
   static const double _horizontalPadding = 22;
   static const double _footerHeight = 28;
+  static const double _chapterDragThreshold = 120;
+
+  double _edgeDrag = 0;
 
   ScrollController? _controller;
   String? _restoreKey;
@@ -89,14 +95,54 @@ class _ReaderScrollViewState extends State<ReaderScrollView> {
   void _syncProgress(ScrollController controller) {
     if (!controller.hasClients) return;
     final double max = controller.position.maxScrollExtent;
-    final double value =
-        max <= 0 ? 0 : (controller.offset / max).clamp(0.0, 1.0);
+    final double value = max <= 0
+        ? 0
+        : (controller.offset / max).clamp(0.0, 1.0);
     if (_progress.value != value) _progress.value = value;
   }
 
   void _persistOffset(ScrollController controller) {
     if (!controller.hasClients) return;
     widget.onOffsetChanged(controller.offset);
+  }
+
+  bool _onScroll(ScrollNotification notification, ScrollController controller) {
+    if (notification.depth != 0 || !identical(_controller, controller)) {
+      return false;
+    }
+    if (notification is ScrollStartNotification) {
+      _edgeDrag = 0;
+    } else if (notification is ScrollUpdateNotification &&
+        notification.dragDetails != null) {
+      final ScrollMetrics metrics = notification.metrics;
+      final double delta = -(notification.dragDetails!.primaryDelta ?? 0);
+      // iOS 回弹通过 ScrollUpdate 报告越界，而非 Overscroll。
+      if (metrics.outOfRange) {
+        final bool beforeStart = metrics.pixels < metrics.minScrollExtent;
+        final double distance = beforeStart
+            ? (_edgeDrag + delta).clamp(double.negativeInfinity, 0.0)
+            : (_edgeDrag + delta).clamp(0.0, double.infinity);
+        _edgeDrag = distance;
+      } else {
+        _edgeDrag = 0;
+      }
+    } else if (notification is OverscrollNotification &&
+        notification.dragDetails != null) {
+      _edgeDrag += notification.overscroll;
+    } else if (notification is ScrollEndNotification) {
+      final double drag = _edgeDrag;
+      _edgeDrag = 0;
+      _persistOffset(controller);
+      if (drag.abs() >= _chapterDragThreshold) {
+        scheduleMicrotask(() {
+          if (!mounted || !identical(_controller, controller)) return;
+          unawaited(
+            drag < 0 ? widget.onPreviousChapter() : widget.onNextChapter(),
+          );
+        });
+      }
+    }
+    return false;
   }
 
   @override
@@ -108,13 +154,12 @@ class _ReaderScrollViewState extends State<ReaderScrollView> {
     return Column(
       children: <Widget>[
         Expanded(
-          child: NotificationListener<ScrollEndNotification>(
-            onNotification: (ScrollEndNotification notification) {
-              _persistOffset(controller);
-              return false;
-            },
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (ScrollNotification notification) =>
+                _onScroll(notification, controller),
             child: ListView(
               controller: controller,
+              physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(22, 12, 22, 40),
               children: <Widget>[
                 for (final String paragraph in paragraphs)
@@ -152,10 +197,8 @@ class _ReaderScrollViewState extends State<ReaderScrollView> {
             ),
             ValueListenableBuilder<double>(
               valueListenable: _progress,
-              builder: (BuildContext context, double value, Widget? _) => Text(
-                '${(value * 100).round()}%',
-                style: style,
-              ),
+              builder: (BuildContext context, double value, Widget? _) =>
+                  Text('${(value * 100).round()}%', style: style),
             ),
           ],
         ),

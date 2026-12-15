@@ -24,6 +24,7 @@ class ReaderPagedView extends StatefulWidget {
     required this.palette,
     required this.chapterLabel,
     required this.restorePageIndex,
+    this.openAtLastPage = false,
     required this.onPageChanged,
     required this.onNextChapter,
     required this.onPreviousChapter,
@@ -35,6 +36,7 @@ class ReaderPagedView extends StatefulWidget {
   final ReaderPalette palette;
   final String chapterLabel;
   final int restorePageIndex;
+  final bool openAtLastPage;
   final ValueChanged<int> onPageChanged;
   final Future<bool> Function() onNextChapter;
   final Future<bool> Function() onPreviousChapter;
@@ -53,7 +55,6 @@ class _ReaderPagedViewState extends State<ReaderPagedView> {
   ReaderPagination? _pagination;
   String? _layoutKey;
   int _currentPage = 0;
-  bool _enterAtLastPage = false;
   bool _changingChapter = false;
   bool _suppressCallback = false;
   bool _initialBindingDone = false;
@@ -61,17 +62,17 @@ class _ReaderPagedViewState extends State<ReaderPagedView> {
   TextStyle get _style => readerReadingStyle(widget.config, widget.palette);
 
   String get _nextLayoutKey => <String>[
-        widget.content.bookId,
-        '${widget.content.chapterIndex}',
-        '${widget.config.fontSize}',
-        '${widget.config.lineHeight}',
-      ].join('|');
+    widget.content.bookId,
+    '${widget.content.chapterIndex}',
+    '${widget.config.fontSize}',
+    '${widget.config.lineHeight}',
+  ].join('|');
   @override
   void didUpdateWidget(covariant ReaderPagedView oldWidget) {
     super.didUpdateWidget(oldWidget);
     final bool chapterChanged =
         oldWidget.content.bookId != widget.content.bookId ||
-            oldWidget.content.chapterIndex != widget.content.chapterIndex;
+        oldWidget.content.chapterIndex != widget.content.chapterIndex;
     if (chapterChanged) {
       _changingChapter = false;
       _currentPage = 0;
@@ -141,7 +142,6 @@ class _ReaderPagedViewState extends State<ReaderPagedView> {
   Future<void> _triggerNextChapter() async {
     if (_changingChapter) return;
     _changingChapter = true;
-    _enterAtLastPage = false;
     final bool ok = await widget.onNextChapter();
     _changingChapter = false;
     if (!ok && mounted) {
@@ -152,11 +152,9 @@ class _ReaderPagedViewState extends State<ReaderPagedView> {
   Future<void> _triggerPreviousChapter() async {
     if (_changingChapter) return;
     _changingChapter = true;
-    _enterAtLastPage = true;
     final bool ok = await widget.onPreviousChapter();
     _changingChapter = false;
     if (!ok && mounted) {
-      _enterAtLastPage = false;
       _jumpToPage(1);
     }
   }
@@ -190,7 +188,6 @@ class _ReaderPagedViewState extends State<ReaderPagedView> {
       return;
     }
 
-    _enterAtLastPage = false;
     _currentPage = rawPage - 1;
     widget.onPageChanged(_currentPage);
     setState(() {});
@@ -220,15 +217,7 @@ class _ReaderPagedViewState extends State<ReaderPagedView> {
                 onPageChanged: _onPageChanged,
                 itemBuilder: (BuildContext context, int index) {
                   if (index == 0 || index == totalPages - 1) {
-                    return Center(
-                      child: Text(
-                        index == 0 ? '已经是第一章' : '已经是最后一章',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: widget.palette.secondary,
-                        ),
-                      ),
-                    );
+                    return const SizedBox.shrink();
                   }
                   final ReaderPageSlice slice = pagination.pages[index - 1];
                   return Padding(
@@ -281,7 +270,8 @@ class _ReaderPagedViewState extends State<ReaderPagedView> {
   }
 
   void _ensurePagination(Size size) {
-    final String key = '$_nextLayoutKey|${size.width.toStringAsFixed(1)}'
+    final String key =
+        '$_nextLayoutKey|${size.width.toStringAsFixed(1)}'
         '|${size.height.toStringAsFixed(1)}';
     if (_pagination != null &&
         _layoutKey == key &&
@@ -297,21 +287,15 @@ class _ReaderPagedViewState extends State<ReaderPagedView> {
       size: size,
     );
 
-    final int maxPage =
-        pagination.pageCount == 0 ? 0 : pagination.pageCount - 1;
+    final int maxPage = pagination.pageCount == 0
+        ? 0
+        : pagination.pageCount - 1;
     final int basePage = _pagination == null
         ? widget.restorePageIndex.clamp(0, maxPage)
         : _currentPage.clamp(0, maxPage);
 
-    final int initialRawPage;
-    if (pagination.isEmpty) {
-      initialRawPage = 1;
-    } else if (_enterAtLastPage) {
-      initialRawPage = pagination.pageCount;
-    } else {
-      initialRawPage = basePage + 1;
-    }
-    _enterAtLastPage = false;
+    final bool openAtEnd = _pagination == null && widget.openAtLastPage;
+    final int initialRawPage = openAtEnd ? maxPage + 1 : basePage + 1;
 
     final PageController? old = _pageController;
     if (old != null) {
@@ -320,7 +304,19 @@ class _ReaderPagedViewState extends State<ReaderPagedView> {
 
     _pagination = pagination;
     _layoutKey = key;
-    _pageController = PageController(initialPage: initialRawPage);
+    final PageController controller = PageController(
+      initialPage: initialRawPage,
+      keepPage: false,
+    );
+    _pageController = controller;
     _currentPage = (initialRawPage - 1).clamp(0, maxPage);
+    if (openAtEnd) {
+      final int initialPage = _currentPage;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && identical(_pageController, controller)) {
+          widget.onPageChanged(initialPage);
+        }
+      });
+    }
   }
 }

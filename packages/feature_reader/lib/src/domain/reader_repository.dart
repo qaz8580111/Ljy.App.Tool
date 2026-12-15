@@ -65,9 +65,11 @@ class ReaderRepository {
     final Set<String> hidden = storage.readHiddenBookIds();
     List<ReaderShelfBook> remote = const <ReaderShelfBook>[];
     String? warning;
+    bool remoteLoaded = false;
 
     try {
       remote = await api.fetchShelf(token: token);
+      remoteLoaded = true;
       await storage.writeShelfCache(remote);
     } on ReaderException catch (error) {
       remote = storage.readShelfCache();
@@ -86,6 +88,7 @@ class ReaderRepository {
     for (final ReaderShelfBook opened in storage.readOpenedBooks()) {
       if (hidden.contains(opened.bookId)) continue;
       final ReaderShelfBook? existing = merged[opened.bookId];
+      if (existing == null && remoteLoaded) continue;
       merged[opened.bookId] = existing == null
           ? opened
           : _mergeBook(remote: existing, local: opened);

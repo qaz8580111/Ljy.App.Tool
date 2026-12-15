@@ -82,8 +82,13 @@ jobs:
       # 直接调用 xcodebuild 并显式关闭签名，产出未签名的 Runner.app。
       - name: Build iOS (unsigned)
         run: |
+          WORKSPACE="$GITHUB_WORKSPACE/ios/Runner.xcworkspace"
+          if [ ! -f "$WORKSPACE/contents.xcworkspacedata" ]; then
+            echo '::error::找不到 iOS 工程工作区：ios/Runner.xcworkspace'
+            exit 1
+          fi
           if ! xcodebuild \
-            -workspace Runner.xcworkspace \
+            -workspace "$WORKSPACE" \
             -scheme Runner \
             -configuration Release \
             -sdk iphoneos \
@@ -108,7 +113,7 @@ jobs:
           cp -R "$APP" build/ipa/Payload/
           cd build/ipa
           zip -qry LjyApp.ipa Payload
-          unzip -l LjyApp.ipa | head -n 30
+          unzip -tq LjyApp.ipa
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4

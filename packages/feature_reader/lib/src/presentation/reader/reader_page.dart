@@ -36,6 +36,8 @@ class _ReaderPageState extends State<ReaderPage> {
   bool _menuVisible = false;
   ReaderPageTurner? _turner;
   int _drawerOpenToken = 0;
+  int? _chapterToOpenAtEnd;
+  bool _switchingChapter = false;
 
   int? _restoredChapterIndex;
   int _restoredPageIndex = 0;
@@ -103,6 +105,8 @@ class _ReaderPageState extends State<ReaderPage> {
 
   Future<void> _selectChapter(int index) async {
     Navigator.of(context).pop();
+    if (_switchingChapter || _controller.contentLoading) return;
+    _chapterToOpenAtEnd = null;
     final bool ok = await _controller.goToPosition(index);
     if (!mounted) return;
     if (!ok) {
@@ -113,30 +117,46 @@ class _ReaderPageState extends State<ReaderPage> {
     }
   }
 
-  Future<void> _nextChapter() async {
-    final bool ok = await _controller.nextChapter();
-    if (!mounted) return;
-    if (!ok) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('已经是最后一章'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+  Future<bool> _nextChapter() => _switchChapter(previous: false);
+
+  Future<bool> _previousChapter() => _switchChapter(previous: true);
+
+  Future<bool> _switchChapter({
+    required bool previous,
+    bool openAtEnd = false,
+  }) async {
+    if (_switchingChapter || _controller.contentLoading) return false;
+    final bool canSwitch = previous
+        ? _controller.hasPreviousChapter
+        : _controller.hasNextChapter;
+    if (!canSwitch) {
+      _showChapterMessage(previous ? '已经是第一章' : '已经是最后一章');
+      return false;
+    }
+
+    _switchingChapter = true;
+    _chapterToOpenAtEnd = openAtEnd
+        ? _controller.chapters[_controller.currentPosition - 1].chapterIndex
+        : null;
+    try {
+      final bool ok = await (previous
+          ? _controller.previousChapter()
+          : _controller.nextChapter());
+      if (mounted && !ok && _controller.status == ReaderStatus.ready) {
+        _showChapterMessage(_controller.contentError ?? '章节加载失败');
+      }
+      return ok;
+    } finally {
+      _switchingChapter = false;
     }
   }
 
-  Future<void> _previousChapter() async {
-    final bool ok = await _controller.previousChapter();
-    if (!mounted) return;
-    if (!ok) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('已经是第一章'),
-          behavior: SnackBarBehavior.floating,
-        ),
+  void _showChapterMessage(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
       );
-    }
   }
 
   void _handleTap(TapUpDetails details, double width) {
@@ -222,12 +242,12 @@ class _ReaderPageState extends State<ReaderPage> {
           builder: (BuildContext context, BoxConstraints constraints) {
             return Stack(
               children: <Widget>[
-                Positioned.fill(child: _buildContent(palette, chapter)),
                 Positioned.fill(
                   child: GestureDetector(
                     behavior: HitTestBehavior.translucent,
                     onTapUp: (TapUpDetails details) =>
                         _handleTap(details, constraints.maxWidth),
+                    child: _buildContent(palette, chapter),
                   ),
                 ),
                 if (_controller.contentLoading)
@@ -270,6 +290,8 @@ class _ReaderPageState extends State<ReaderPage> {
         palette: palette,
         chapterLabel: chapter.chapterName,
         restoreOffset: _restoreOffsetFor(chapter),
+        onNextChapter: _nextChapter,
+        onPreviousChapter: _previousChapter,
         onOffsetChanged: (double offset) {
           _latestScrollOffset = offset;
           // 同步到会话恢复点：切换阅读方式再切回来时仍停在当前位置。
@@ -285,12 +307,14 @@ class _ReaderPageState extends State<ReaderPage> {
       palette: palette,
       chapterLabel: chapter.chapterName,
       restorePageIndex: _restorePageFor(chapter),
+      openAtLastPage: _chapterToOpenAtEnd == chapter.chapterIndex,
       onPageChanged: (int page) {
+        _chapterToOpenAtEnd = null;
         _restoredPageIndex = page;
         unawaited(_controller.saveReadingProgress(pageIndex: page));
       },
-      onNextChapter: _controller.nextChapter,
-      onPreviousChapter: _controller.previousChapter,
+      onNextChapter: _nextChapter,
+      onPreviousChapter: () => _switchChapter(previous: true, openAtEnd: true),
       onBindTurner: (ReaderPageTurner turner) => _turner = turner,
     );
   }
