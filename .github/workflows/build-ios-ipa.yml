@@ -8,7 +8,8 @@ on:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # 使用 Intel 宿主避开 ARM64 runner 容量瓶颈；iOS 产物仍由 iphoneos SDK 构建。
+    runs-on: macos-15-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -52,7 +53,7 @@ jobs:
               'BLOG_ARTICLE_API_PREFIX', 'BLOG_FAST_NOTE_API_PREFIX',
               'BLOG_DIARY_API_PREFIX', 'BLOG_NOTE_TYPE_API_PREFIX',
               'BLOG_TECH_TYPE_API_PREFIX', 'BLOG_TAG_TYPE_API_PREFIX',
-              'BLOG_FAST_NOTE_TYPE_API_PREFIX', 'FILES_BASE_URL',
+              'BLOG_FAST_NOTE_TYPE_API_PREFIX', 'FILES_BASE_URL', 'FILES_API_PREFIX',
           )
           raw = os.environ.pop('IOS_BUILD_CONFIG_JSON', '')
           if not raw.strip():

@@ -6,9 +6,10 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 void main() {
-  test('文件分页保留部署前缀，不重复拼接 api，并保留中文文件名', () async {
+  test('文件分页拼接部署目录和配置前缀，并保留中文文件名', () async {
     final api = FilesApi(
-      baseUrl: 'https://example.test/deployment/api',
+      baseUrl: 'https://example.test/deployment',
+      apiPrefix: 'api/SysFile',
       client: MockClient((request) async {
         expect(request.url.path, '/deployment/api/SysFile/List');
         expect(request.url.queryParameters, {
@@ -49,6 +50,7 @@ void main() {
   test('HTTP 200 的 HTML 不是成功的列表或下载响应', () async {
     final api = FilesApi(
       baseUrl: 'https://example.test',
+      apiPrefix: 'api/SysFile',
       client: MockClient(
         (request) async => http.Response(
           '<html>server error</html>',
@@ -74,6 +76,7 @@ void main() {
   test('删除不要求 Data，也不发送请求体', () async {
     final api = FilesApi(
       baseUrl: 'https://example.test',
+      apiPrefix: 'api/SysFile',
       client: MockClient((request) async {
         expect(request.method, 'DELETE');
         expect(request.url.queryParameters, {'id': '1'});

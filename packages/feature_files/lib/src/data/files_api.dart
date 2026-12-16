@@ -25,11 +25,17 @@ class FilesApiException implements Exception {
 }
 
 class FilesApi {
-  FilesApi({http.Client? client, String? baseUrl, String? Function()? token})
-    : _client = client ?? http.Client(),
-      _ownsClient = client == null,
-      _baseUrl = baseUrl ?? const String.fromEnvironment('FILES_BASE_URL'),
-      _readToken = token ?? _noToken;
+  FilesApi({
+    http.Client? client,
+    String? baseUrl,
+    String? apiPrefix,
+    String? Function()? token,
+  }) : _client = client ?? http.Client(),
+       _ownsClient = client == null,
+       _baseUrl = baseUrl ?? const String.fromEnvironment('FILES_BASE_URL'),
+       _apiPrefix =
+           apiPrefix ?? const String.fromEnvironment('FILES_API_PREFIX'),
+       _readToken = token ?? _noToken;
 
   static String? _noToken() => null;
 
@@ -41,6 +47,7 @@ class FilesApi {
   final http.Client _client;
   final bool _ownsClient;
   final String _baseUrl;
+  final String _apiPrefix;
   final String? Function() _readToken;
 
   /// An injected client remains owned by the host.
@@ -218,11 +225,19 @@ class FilesApi {
     while (segments.isNotEmpty && segments.last.isEmpty) {
       segments.removeLast();
     }
-    if (segments.isEmpty || segments.last.toLowerCase() != 'api') {
-      segments.add('api');
+    final prefix = _apiPrefix.trim().replaceAll(RegExp(r'^/+|/+$'), '');
+    final prefixSegments = prefix.split('/');
+    if (prefixSegments.any(
+      (segment) =>
+          segment.isEmpty ||
+          segment == '.' ||
+          segment == '..' ||
+          RegExp(r'[\s:?#\\]').hasMatch(segment),
+    )) {
+      throw const FilesApiException('请设置有效的 FILES_API_PREFIX 文件接口前缀。');
     }
     return base.replace(
-      pathSegments: [...segments, 'SysFile', action],
+      pathSegments: [...segments, ...prefixSegments, action],
       queryParameters: query,
     );
   }
