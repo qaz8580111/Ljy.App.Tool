@@ -5,9 +5,11 @@ import 'package:app_core/app_core.dart';
 import 'package:app_ui/app_ui.dart';
 import 'package:business_api/business_api.dart';
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../data/files_api.dart' show FilesApi;
+import '../data/files_api.dart' show FilesApi, FilesApiException;
 import '../domain/sys_file.dart';
 
 class FilesListPage extends StatefulWidget {
@@ -167,7 +169,14 @@ class _FilesListPageState extends State<FilesListPage> {
   Future<void> _upload() async {
     if (!_startOperation(_Operation.choosing)) return;
     try {
-      final XFile? file = await openFile();
+      final XFile? file;
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+        final path = await const MethodChannel('com.ljy.app/host')
+            .invokeMethod<String>('openFile');
+        file = path == null ? null : XFile(path);
+      } else {
+        file = await openFile();
+      }
       if (!mounted || file == null) return;
       final String name = file.name;
       if (name.trim() != name ||
@@ -182,8 +191,8 @@ class _FilesListPageState extends State<FilesListPage> {
       }
       final int size = await file.length();
       if (!mounted) return;
-      if (size < _mib || size > 30 * _mib) {
-        setState(() => _notice = '请选择 1–30 MiB 的文件。');
+      if (size <= 0 || size > 30 * _mib) {
+        setState(() => _notice = '请选择非空且不超过 30 MiB 的文件。');
         return;
       }
       setState(() {
@@ -198,25 +207,33 @@ class _FilesListPageState extends State<FilesListPage> {
       if (!mounted) return;
       setState(() => _notice = '上传成功');
       await _refresh();
-    } on Object {
-      if (mounted) setState(() => _notice = '无法完成上传，请重试。');
+    } on FilesApiException catch (error) {
+      if (mounted) setState(() => _notice = error.message);
+    } on Exception {
+      if (mounted) {
+        setState(
+          () => _notice = _operation == _Operation.choosing
+              ? '无法打开文件选择器或读取所选文件。'
+              : '无法完成上传，请重试。',
+        );
+      }
     } finally {
       _finishOperation();
     }
   }
 
-  Future<void> _download(SysFileItem item, Rect? origin) async {
+  Future<void> _download(SysFileItem item) async {
     if (!_startOperation(_Operation.downloading)) return;
     setState(() => _notice = null);
     try {
       await widget.api.download(
         item,
-        sharePositionOrigin: origin,
         onProgress: (count, total) =>
             _reportProgress(_Operation.downloading, count, total),
       );
-      // A normal return can also mean the user dismissed the system sheet.
-    } on Object {
+    } on FilesApiException catch (error) {
+      if (mounted) setState(() => _notice = error.message);
+    } on Exception {
       if (mounted) setState(() => _notice = '下载失败，请重试。');
     } finally {
       _finishOperation();
@@ -278,15 +295,6 @@ class _FilesListPageState extends State<FilesListPage> {
   void _openDetail(SysFileItem item) {
     final RouteService route = ServiceLocator.instance.locate<RouteService>();
     unawaited(route.push<void>(AppRoutes.fileDetailPath(item.id)));
-  }
-
-  Rect? _shareOrigin(BuildContext anchor) {
-    if (!anchor.mounted) return null;
-    final RenderObject? object = anchor.findRenderObject();
-    if (object is! RenderBox || !object.hasSize || object.size.isEmpty) {
-      return null;
-    }
-    return object.localToGlobal(Offset.zero) & object.size;
   }
 
   @override
@@ -428,28 +436,39 @@ class _FilesListPageState extends State<FilesListPage> {
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.only(left: 12, right: 4, top: 4, bottom: 4),
       onTap: unlocked ? () => _openDetail(item) : null,
-      child: ListTile(
-        contentPadding: EdgeInsets.zero,
-        leading: const Icon(Icons.insert_drive_file_outlined),
-        title: Text(
-          item.fileName,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-        subtitle: Text(
-          '${item.fileSize} 字节${item.createTime.isEmpty ? '' : ' · ${item.createTime}'}',
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-        ),
-        trailing: Builder(
-          builder: (BuildContext anchor) => PopupMenuButton<_FileAction>(
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            flex: 3,
+            child: Text(
+              item.fileName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            _formatSize(item.fileSize),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            flex: 4,
+            child: Text(
+              item.createTime.isEmpty ? '—' : item.createTime,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+          PopupMenuButton<_FileAction>(
             enabled: unlocked,
             tooltip: '文件操作',
             icon: const Icon(Icons.more_vert),
             onSelected: (_FileAction action) {
               switch (action) {
                 case _FileAction.download:
-                  unawaited(_download(item, _shareOrigin(anchor)));
+                  unawaited(_download(item));
                 case _FileAction.delete:
                   unawaited(_confirmDelete(item));
               }
@@ -465,8 +484,14 @@ class _FilesListPageState extends State<FilesListPage> {
               ),
             ],
           ),
-        ),
+        ],
       ),
     );
+  }
+
+  String _formatSize(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < _mib) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / _mib).toStringAsFixed(1)} MB';
   }
 }

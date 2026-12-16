@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:cross_file/cross_file.dart';
 
 import 'package:feature_files/src/data/files_api.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -71,6 +74,36 @@ void main() {
       ),
       throwsException,
     );
+  });
+
+  test('小文件使用 multipart 的 file 字段上传', () async {
+    final api = FilesApi(
+      baseUrl: 'https://example.test',
+      apiPrefix: 'api/SysFile',
+      client: MockClient((request) async {
+        expect(request.method, 'POST');
+        expect(request.url.path, '/api/SysFile/Upload');
+        expect(
+          request.headers['content-type'],
+          startsWith('multipart/form-data;'),
+        );
+        expect(request.body, contains('name="file"; filename="tiny.txt"'));
+        expect(request.body, contains('hello'));
+        return http.Response(
+          '{"Code":200,"Message":"OK","Data":{"Id":1,"FileName":"tiny.txt","FileSize":5,"CreateTime":"2026-12-16 10:00:00"}}',
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    final item = await api.upload(
+      XFile.fromData(
+        Uint8List.fromList(utf8.encode('hello')),
+        path: 'tiny.txt',
+        name: 'tiny.txt',
+      ),
+    );
+    expect(item.fileSize, 5);
   });
 
   test('删除不要求 Data，也不发送请求体', () async {

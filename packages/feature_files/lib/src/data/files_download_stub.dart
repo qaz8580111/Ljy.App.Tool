@@ -1,9 +1,3 @@
-import 'dart:ui' show Rect;
-
-Future<void> saveDownload(
-  Stream<List<int>> bytes,
-  String name,
-  Rect? sharePositionOrigin,
-) async {
+Future<void> saveDownload(Stream<List<int>> bytes, String name) async {
   throw UnsupportedError('Unsupported download platform');
 }

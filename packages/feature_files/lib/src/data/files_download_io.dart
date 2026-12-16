@@ -1,15 +1,9 @@
 import 'dart:io';
-import 'dart:ui' show Rect;
 
-import 'package:cross_file/cross_file.dart';
 import 'package:file_selector/file_selector.dart' show getSaveLocation;
-import 'package:share_plus/share_plus.dart' show ShareParams, SharePlus;
+import 'package:flutter/services.dart';
 
-Future<void> saveDownload(
-  Stream<List<int>> bytes,
-  String name,
-  Rect? sharePositionOrigin,
-) async {
+Future<void> saveDownload(Stream<List<int>> bytes, String name) async {
   if (!Platform.isIOS &&
       !Platform.isMacOS &&
       !Platform.isWindows &&
@@ -28,12 +22,8 @@ Future<void> saveDownload(
       await sink.close();
     }
     if (Platform.isIOS) {
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [XFile(file.path, mimeType: 'application/octet-stream')],
-          sharePositionOrigin: sharePositionOrigin,
-        ),
-      );
+      await const MethodChannel('com.ljy.app/host')
+          .invokeMethod<String>('exportFile', file.path);
       return;
     }
     final location = await getSaveLocation(suggestedName: name);

@@ -12,7 +12,7 @@ class FilesModule extends AppModule {
   @override
   ModuleManifest get manifest => const ModuleManifest(
     id: 'files',
-    title: '文件业务',
+    title: '文件',
     icon: Icons.folder_outlined,
     routePrefix: AppRoutes.files,
     description: '查看、上传和管理文件',
@@ -38,7 +38,8 @@ class FilesModule extends AppModule {
   @override
   Future<void> registerServices(ServiceLocator locator) async {
     locator.registerLazySingleton<FilesApi>(
-      (services) => FilesApi(token: () => services.locate<AuthService>().userId),
+      (services) =>
+          FilesApi(token: () => services.locate<AuthService>().userId),
     );
   }
 }

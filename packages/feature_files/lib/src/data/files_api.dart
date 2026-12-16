@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ui' show Rect;
 
 import 'package:cross_file/cross_file.dart';
 import 'package:http/http.dart' as http;
@@ -125,7 +124,6 @@ class FilesApi {
   Future<void> download(
     SysFileItem item, {
     void Function(int, int?)? onProgress,
-    Rect? sharePositionOrigin,
   }) async {
     final id = _checkedId(item.id);
     final abort = Completer<void>();
@@ -156,7 +154,6 @@ class FilesApi {
         await saveDownload(
           _tracked(response.stream.timeout(_timeout), length, onProgress),
           name,
-          sharePositionOrigin,
         );
       } on TimeoutException {
         rethrow;
@@ -167,7 +164,7 @@ class FilesApi {
       } on UnsupportedError {
         throw const FilesApiException('当前平台不支持保存文件。');
       } on Exception {
-        throw const FilesApiException('无法保存或分享文件，请重试。');
+        throw const FilesApiException('无法打开保存位置或写入文件，请重试。');
       }
     }, accept: 'application/octet-stream, application/json');
   }

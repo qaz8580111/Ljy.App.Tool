@@ -1,7 +1,7 @@
 name: shelltest
 description: "满灵 - 多业务聚合的 Flutter iOS 超级 App 宿主。"
 publish_to: 'none'
-version: 1.4.2+11
+version: 1.4.3+12
 
 environment:
   sdk: ^3.14.2
@@ -48,6 +48,7 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  cross_file: ^0.3.5
   http: ^1.6.0
 
 # flutter_html 3.0.0 调用了 html 包内部的顶层 matches()，该函数在 html 0.15.7
