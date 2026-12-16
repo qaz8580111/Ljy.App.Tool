@@ -28,11 +28,6 @@ String ledgerAsString(Object? value) {
   return '$value';
 }
 
-String? ledgerAsNullableString(Object? value) {
-  final String text = ledgerAsString(value).trim();
-  return text.isEmpty ? null : text;
-}
-
 int ledgerAsInt(Object? value, {int fallback = 0}) {
   if (value is int) return value;
   if (value is num) return value.toInt();

@@ -8,11 +8,3 @@ String blogFormatDateTime(String raw) {
   if (normalized.length <= 16) return normalized;
   return normalized.substring(0, 16);
 }
-
-String blogFormatDate(String raw) {
-  final String text = raw.trim();
-  if (text.isEmpty) return '';
-  final String normalized = text.replaceFirst('T', ' ');
-  if (normalized.length <= 10) return normalized;
-  return normalized.substring(0, 10);
-}

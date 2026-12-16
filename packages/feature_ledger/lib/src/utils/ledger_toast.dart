@@ -55,14 +55,6 @@ void ledgerToast(BuildContext context, String message) {
   });
 }
 
-/// 供自定义弹出面板使用的毛玻璃背景（iOS 风格，其他平台回落到半透明黑）。
-BoxDecoration ledgerBarrierDecoration(BuildContext context) {
-  final bool isIOS = Theme.of(context).platform == TargetPlatform.iOS;
-  return BoxDecoration(
-    color: Colors.black.withValues(alpha: isIOS ? 0.18 : 0.32),
-  );
-}
-
 /// 毛玻璃容器：iOS 上使用背景模糊，避免弹出面板与页面内容糊在一起。
 class LedgerBlurPanel extends StatelessWidget {
   const LedgerBlurPanel({

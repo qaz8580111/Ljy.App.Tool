@@ -80,7 +80,3 @@ abstract final class LedgerShadows {
     BoxShadow(color: Color(0x1A000000), blurRadius: 6, offset: Offset(0, -1)),
   ];
 }
-
-/// 整屏宽度相关的尺寸（柱状图、键盘键宽）才需要按设计稿宽度换算。
-double ledgerRpx(BuildContext context, double value) =>
-    value * MediaQuery.sizeOf(context).width / 750;

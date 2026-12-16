@@ -113,12 +113,34 @@ jobs:
           mkdir -p build/ipa/Payload
           cp -R "$APP" build/ipa/Payload/
           cd build/ipa
-          zip -qry LjyApp.ipa Payload
-          unzip -tq LjyApp.ipa
+          # 只调整 ZIP 压缩级别，不改动 Runner.app 的内容。
+          zip -9qry LjyAppTool.ipa Payload
+          unzip -tq LjyAppTool.ipa
+
+      - name: Report IPA size
+        run: |
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import zipfile
+          from pathlib import Path
+
+          ipa = Path('build/ipa/LjyAppTool.ipa')
+          mib = 1024 ** 2
+          with zipfile.ZipFile(ipa) as archive:
+              files = [entry for entry in archive.infolist() if not entry.is_dir()]
+          print('### IPA 体积')
+          print(f'- IPA 文件：{ipa.stat().st_size / mib:.2f} MiB')
+          print(f'- 包内文件解压后合计：{sum(f.file_size for f in files) / mib:.2f} MiB')
+          print()
+          print('| 包内文件（按压缩后大小排序） | 解压后 MiB | 压缩后 MiB |')
+          print('| --- | ---: | ---: |')
+          for entry in sorted(files, key=lambda f: f.compress_size, reverse=True)[:10]:
+              print(f'| `{entry.filename}` | {entry.file_size / mib:.2f} | '
+                    f'{entry.compress_size / mib:.2f} |')
+          PY
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: LjyApp-unsigned-ipa
-          path: build/ipa/LjyApp.ipa
+          name: LjyAppTool-unsigned-ipa
+          path: build/ipa/LjyAppTool.ipa
           if-no-files-found: error

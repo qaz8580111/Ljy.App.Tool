@@ -10,19 +10,6 @@ String ledgerFormatMonth(DateTime date) => '${date.year}-${_two(date.month)}';
 String ledgerFormatDate(DateTime date) =>
     '${date.year}-${_two(date.month)}-${_two(date.day)}';
 
-/// 中文日期头部：`12月08日 周二`。
-String ledgerFormatDayTitle(String rawDate) {
-  final DateTime? date = DateTime.tryParse(rawDate);
-  if (date == null) return rawDate;
-  return '${_two(date.month)}月${_two(date.day)}日 ${ledgerWeekDay(date)}';
-}
-
-/// 中文星期。
-String ledgerWeekDay(DateTime date) {
-  const List<String> names = <String>['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
-  return names[date.weekday - 1];
-}
-
 /// `CreateTime` 可能是 ISO 字符串，统一转成 `yyyy-MM-dd HH:mm:ss`。
 String ledgerFormatDateTime(String raw) {
   final String text = raw.trim().replaceFirst('T', ' ');

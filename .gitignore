@@ -31,6 +31,7 @@ migrate_working_dir/
 .pub-cache/
 .pub/
 /build/
+/packages/*/build/
 /coverage/
 
 # 业务包是库包（library package），依赖锁定只认根目录 pubspec.lock；

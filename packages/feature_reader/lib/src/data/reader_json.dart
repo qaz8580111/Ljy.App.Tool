@@ -23,16 +23,6 @@ String? readerAsNullableString(Object? value) {
   return text.isEmpty ? null : text;
 }
 
-bool readerAsBool(Object? value, {bool fallback = false}) {
-  if (value is bool) return value;
-  if (value is num) return value != 0;
-  if (value == null) return fallback;
-  final String text = value.toString().toLowerCase();
-  if (text == 'true' || text == '1') return true;
-  if (text == 'false' || text == '0') return false;
-  return fallback;
-}
-
 Map<String, dynamic>? readerAsMap(Object? value) {
   if (value is Map<String, dynamic>) return value;
   if (value is Map) {

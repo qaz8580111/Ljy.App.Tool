@@ -25,11 +25,6 @@ String blogAsString(Object? value) {
   return '$value';
 }
 
-String? blogAsNullableString(Object? value) {
-  final String text = blogAsString(value).trim();
-  return text.isEmpty ? null : text;
-}
-
 int blogAsInt(Object? value, {int fallback = 0}) {
   if (value is int) return value;
   if (value is num) return value.toInt();

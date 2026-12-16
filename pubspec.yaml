@@ -1,7 +1,7 @@
 name: ljy_app_tool
 description: "满灵 - 多业务聚合的 Flutter iOS 超级 App 宿主。"
 publish_to: 'none'
-version: 1.4.4+13
+version: 1.4.5+14
 
 environment:
   sdk: ^3.14.2
@@ -19,7 +19,6 @@ dependencies:
   go_router: ^18.1.5
   shared_preferences: ^2.3.0
   crypto: ^3.0.8
-  package_info_plus: ^8.3.0
 
   app_core:
     path: packages/app_core
