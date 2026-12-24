@@ -192,6 +192,13 @@ packages:
       relative: true
     source: path
     version: "0.1.0"
+  feature_oil:
+    dependency: "direct main"
+    description:
+      path: "packages/feature_oil"
+      relative: true
+    source: path
+    version: "0.1.0"
   feature_reader:
     dependency: "direct main"
     description:

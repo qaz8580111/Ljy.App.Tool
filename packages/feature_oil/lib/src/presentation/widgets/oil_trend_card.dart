@@ -1,0 +1,79 @@
+import 'package:app_ui/app_ui.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../data/models/oil_models.dart';
+import '../../utils/oil_theme.dart';
+import 'oil_trend_chart.dart';
+
+/// 趋势卡：本周期 10 个工作日涨跌幅折线图。
+class OilTrendCard extends StatelessWidget {
+  const OilTrendCard({super.key, required this.trend});
+
+  final List<OilTrendPoint> trend;
+
+  @override
+  Widget build(BuildContext context) {
+    // ChangeRate 缺失的点无法落到纵轴，过滤后再绘制。
+    final List<OilTrendPoint> points = <OilTrendPoint>[
+      for (final OilTrendPoint item in trend)
+        if (item.changeRate != null) item,
+    ];
+
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(
+        OilSpace.cardPad,
+        OilSpace.cardPad,
+        OilSpace.cardPad,
+        12,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              const Expanded(
+                child: Text(
+                  '本周期10个工作日变化趋势',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: OilColors.textMain,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                width: 12,
+                height: 3,
+                decoration: BoxDecoration(
+                  color: OilColors.primary,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(width: 6),
+              const Text(
+                '原油变化率 (%)',
+                style: TextStyle(fontSize: 11, color: OilColors.textSub),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (points.isEmpty)
+            const SizedBox(
+              height: OilSize.chartHeight,
+              child: Center(
+                child: Text(
+                  '暂无趋势数据',
+                  style: TextStyle(fontSize: 13, color: OilColors.textHint),
+                ),
+              ),
+            )
+          else
+            OilTrendChart(points: points),
+        ],
+      ),
+    );
+  }
+}

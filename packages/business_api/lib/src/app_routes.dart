@@ -124,6 +124,9 @@ abstract final class AppRoutes {
   /// 软考：模块根路径即科目选择页。
   static const String softExam = '/soft-exam';
 
+  /// 油价：单页工具型业务，无子路由。
+  static const String oil = '/oil';
+
   /// 客观题 / 案例 / 模块 / 错题重温练习页。
   static const String softExamPracticePattern = '$softExam/practice';
   static const String softExamPracticeRelative = '/practice';

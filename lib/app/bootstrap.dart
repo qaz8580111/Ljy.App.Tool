@@ -6,6 +6,7 @@ import 'package:feature_blog/feature_blog.dart';
 import 'package:feature_files/feature_files.dart';
 import 'package:feature_ledger/feature_ledger.dart';
 import 'package:feature_mortgage/feature_mortgage.dart';
+import 'package:feature_oil/feature_oil.dart';
 import 'package:feature_reader/feature_reader.dart';
 import 'package:feature_soft_exam/feature_soft_exam.dart';
 import 'package:flutter/widgets.dart';
@@ -44,6 +45,7 @@ Future<void> bootstrap() async {
       AnniversaryModule(),
       MortgageModule(),
       SoftExamModule(),
+      OilModule(),
     ],
   );
   await runtime.preload();

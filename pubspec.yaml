@@ -1,7 +1,7 @@
 name: ljy_app_tool
 description: "满灵 - 多业务聚合的 Flutter iOS 超级 App 宿主。"
 publish_to: 'none'
-version: 1.4.5+14
+version: 1.5.1+15
 
 environment:
   sdk: ^3.14.2
@@ -40,6 +40,8 @@ dependencies:
     path: packages/feature_anniversary
   feature_mortgage:
     path: packages/feature_mortgage
+  feature_oil:
+    path: packages/feature_oil
   feature_soft_exam:
     path: packages/feature_soft_exam
 
