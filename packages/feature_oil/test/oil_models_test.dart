@@ -24,17 +24,15 @@ void main() {
           'CycleDay': 2,
           'PublishDate': '2026-12-25 00:00:00',
           'Direction': '下调',
-          'ChangeRate': -5.62,
-          'Change92': -0.19,
-          'Change95': -0.19,
+          'Price92': 7.81,
+          'Price95': 8.31,
         },
         <String, dynamic>{
           'CycleDay': 1,
           'PublishDate': '2026-12-24 00:00:00',
           'Direction': '下调',
-          'ChangeRate': -4.80,
-          'Change92': -0.16,
-          'Change95': -0.17,
+          'Price92': 7.80,
+          'Price95': 8.30,
         },
       ],
     });
@@ -54,8 +52,9 @@ void main() {
     expect(overview.trend.length, 2);
     expect(overview.trend.first.cycleDay, 1);
     expect(overview.trend.last.cycleDay, 2);
-    expect(overview.trend.first.changeRate, -4.80);
-    expect(overview.trend.first.change92, -0.16);
+    expect(overview.trend.first.price92, 7.80);
+    expect(overview.trend.first.price95, 8.30);
+    expect(overview.trend.last.price92, 7.81);
   });
 
   test('可空字段缺失时安全回落', () {
@@ -80,10 +79,10 @@ void main() {
     expect(overview.countdownTarget, DateTime(2027, 1, 9));
   });
 
-  test('趋势按 CycleDay 升序并最多保留 10 条', () {
+  test('趋势按 CycleDay 升序并保留最新 10 条', () {
     final List<Map<String, dynamic>> trend = <Map<String, dynamic>>[
       for (int day = 11; day >= 1; day--)
-        <String, dynamic>{'CycleDay': day, 'ChangeRate': day * 0.1},
+        <String, dynamic>{'CycleDay': day, 'Price92': 7.80},
     ];
     final OilOverview overview = OilOverview.fromJson(<String, dynamic>{
       'Region': '浙江杭州',
@@ -91,8 +90,29 @@ void main() {
     });
 
     expect(overview.trend.length, 10);
-    expect(overview.trend.first.cycleDay, 1);
-    expect(overview.trend.last.cycleDay, 10);
+    expect(overview.trend.first.cycleDay, 2);
+    expect(overview.trend.last.cycleDay, 11);
+  });
+
+  test('趋势按发布日期升序，日期缺失时回落到 CycleDay', () {
+    final OilOverview overview = OilOverview.fromJson(<String, dynamic>{
+      'Region': '浙江杭州',
+      'Trend': <Map<String, dynamic>>[
+        <String, dynamic>{
+          'CycleDay': 1,
+          'PublishDate': '2026-12-25 00:00:00',
+          'Price92': 7.81,
+        },
+        <String, dynamic>{
+          'CycleDay': 2,
+          'PublishDate': '2026-12-24 00:00:00',
+          'Price92': 7.80,
+        },
+      ],
+    });
+
+    expect(overview.trend.first.publishDate, DateTime(2026, 12, 24));
+    expect(overview.trend.last.publishDate, DateTime(2026, 12, 25));
   });
 
   test('字符串数字与 T 分隔时间可宽松解析', () {
@@ -103,7 +123,11 @@ void main() {
       'NextWindowDeadline': '2027-01-09T00:00:00',
       'Change92': '-0.19',
       'Trend': <Map<String, dynamic>>[
-        <String, dynamic>{'CycleDay': '1', 'ChangeRate': '-5.62'},
+        <String, dynamic>{
+          'CycleDay': '1',
+          'Price92': '7.80',
+          'Price95': '8.30',
+        },
       ],
     });
 
@@ -112,6 +136,7 @@ void main() {
     expect(overview.change92, -0.19);
     expect(overview.nextWindowDeadline, DateTime(2027, 1, 9));
     expect(overview.trend.single.cycleDay, 1);
-    expect(overview.trend.single.changeRate, -5.62);
+    expect(overview.trend.single.price92, 7.80);
+    expect(overview.trend.single.price95, 8.30);
   });
 }

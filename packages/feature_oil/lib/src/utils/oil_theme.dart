@@ -18,6 +18,9 @@ abstract final class OilColors {
   static const Color down = Color(0xFF12946F);
   static const Color flat = Color(0xFF8A8A91);
 
+  /// 趋势图 95 号汽油序列色，与 92 号品牌蓝区分。
+  static const Color series95 = Color(0xFFF0A63C);
+
   static const Color bg = Color(0xFFF4F6FB);
   static const Color card = Color(0xFFFFFFFF);
   static const Color fieldBg = Color(0xFFF6F8FC);

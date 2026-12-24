@@ -46,9 +46,8 @@ void main() {
                   'CycleDay': 1,
                   'PublishDate': '2026-12-24 00:00:00',
                   'Direction': '下调',
-                  'ChangeRate': -5.62,
-                  'Change92': -0.19,
-                  'Change95': -0.19,
+                  'Price92': 7.80,
+                  'Price95': 8.30,
                 },
               ],
             },
@@ -71,7 +70,9 @@ void main() {
       expect(overview.region, '浙江杭州');
       expect(overview.price92, 7.99);
       expect(overview.price95, 8.49);
-      expect(overview.trend.single.changeRate, -5.62);
+      expect(overview.change92, -0.19);
+      expect(overview.trend.single.price92, 7.80);
+      expect(overview.trend.single.price95, 8.30);
     });
 
     test('前缀为空时提示配置键，且不发出请求', () async {

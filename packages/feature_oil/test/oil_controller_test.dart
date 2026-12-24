@@ -27,7 +27,13 @@ OilOverview _sample() => OilOverview.fromJson(<String, dynamic>{
   'Change92': -0.19,
   'Change95': -0.19,
   'Trend': <Map<String, dynamic>>[
-    <String, dynamic>{'CycleDay': 1, 'Direction': '下调', 'ChangeRate': -5.62},
+    <String, dynamic>{
+      'CycleDay': 1,
+      'PublishDate': '2026-12-24 00:00:00',
+      'Direction': '下调',
+      'Price92': 7.80,
+      'Price95': 8.30,
+    },
   ],
 });
 

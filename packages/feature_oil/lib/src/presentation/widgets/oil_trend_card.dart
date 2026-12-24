@@ -5,7 +5,7 @@ import '../../data/models/oil_models.dart';
 import '../../utils/oil_theme.dart';
 import 'oil_trend_chart.dart';
 
-/// 趋势卡：本周期 10 个工作日涨跌幅折线图。
+/// 趋势卡：最近 10 个工作日预估油价折线图（92 号 / 95 号）。
 class OilTrendCard extends StatelessWidget {
   const OilTrendCard({super.key, required this.trend});
 
@@ -13,10 +13,10 @@ class OilTrendCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // ChangeRate 缺失的点无法落到纵轴，过滤后再绘制。
+    // 92 / 95 号预估油价均缺失的点无法落到纵轴，过滤后再绘制。
     final List<OilTrendPoint> points = <OilTrendPoint>[
       for (final OilTrendPoint item in trend)
-        if (item.changeRate != null) item,
+        if (item.price92 != null || item.price95 != null) item,
     ];
 
     return AppCard(
@@ -33,7 +33,7 @@ class OilTrendCard extends StatelessWidget {
             children: <Widget>[
               const Expanded(
                 child: Text(
-                  '本周期10个工作日变化趋势',
+                  '近10个工作日预估油价趋势',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -44,17 +44,12 @@ class OilTrendCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              Container(
-                width: 12,
-                height: 3,
-                decoration: BoxDecoration(
-                  color: OilColors.primary,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-              const SizedBox(width: 6),
+              const _LegendItem(color: OilColors.primary, label: '92号'),
+              const SizedBox(width: 8),
+              const _LegendItem(color: OilColors.series95, label: '95号'),
+              const SizedBox(width: 4),
               const Text(
-                '原油变化率 (%)',
+                '(元/升)',
                 style: TextStyle(fontSize: 11, color: OilColors.textSub),
               ),
             ],
@@ -74,6 +69,35 @@ class OilTrendCard extends StatelessWidget {
             OilTrendChart(points: points),
         ],
       ),
+    );
+  }
+}
+
+class _LegendItem extends StatelessWidget {
+  const _LegendItem({required this.color, required this.label});
+
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Container(
+          width: 10,
+          height: 3,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: const TextStyle(fontSize: 11, color: OilColors.textSub),
+        ),
+      ],
     );
   }
 }

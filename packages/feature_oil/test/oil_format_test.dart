@@ -50,7 +50,26 @@ void main() {
     expect(oilWindowLabel(_overview(<String, dynamic>{})), '待公布');
   });
 
-  test('更新时刻与短日期文案', () {
+  test('趋势图按发布日期展示，不把最新记录标成第一个工作日', () {
+    final OilTrendPoint dated = OilTrendPoint.fromJson(<String, dynamic>{
+      'CycleDay': 1,
+      'PublishDate': '2026-12-24 00:00:00',
+      'Direction': '下调',
+      'Price92': 7.80,
+      'Price95': 8.30,
+    });
+    expect(oilTrendAxisLabel(dated), '12-24');
+    expect(oilTrendTooltipTitle(dated), '12月24日 · 下调');
+
+    final OilTrendPoint undated = OilTrendPoint.fromJson(<String, dynamic>{
+      'CycleDay': 3,
+      'Direction': '',
+    });
+    expect(oilTrendAxisLabel(undated), '--');
+    expect(oilTrendTooltipTitle(undated), '油价预测');
+  });
+
+  test('数据日期短文本与跨天判断', () {
     expect(oilUpdateTimeText('11:44'), '11:44');
     expect(oilUpdateTimeText('  '), '--:--');
     expect(oilFormatShortDate(DateTime(2026, 12, 21, 8)), '12月21日');

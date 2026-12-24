@@ -6,10 +6,12 @@ import '../../data/models/oil_models.dart';
 import '../../utils/oil_format.dart';
 import '../../utils/oil_theme.dart';
 
-/// 本周期涨跌幅趋势折线图（ECharts 风格的端侧原生实现）。
+/// 最近 10 个工作日预估油价折线图（ECharts 风格的端侧原生实现）。
 ///
-/// 不嵌 WebView / ECharts：iOS 上仅为一个折线图引入 WebView 会额外增加包体积与内存开销；
-/// 这里用 CustomPainter 还原平滑曲线、渐变面积、网格刻度与点选提示，交互与 ECharts 一致。
+/// - 两条序列分别对应 92 号 / 95 号汽油的预估油价（元/升），不是涨跌幅度；
+///   跨调价窗口时基价已随调价更新，走势连续可比；
+/// - 横轴按发布日期展示；默认不选中任何日期，点击或横向滑动后显示该日说明块，
+///   与 ECharts 悬停提示一致，避免说明块长期遮挡折线。
 class OilTrendChart extends StatefulWidget {
   const OilTrendChart({
     super.key,
@@ -17,7 +19,7 @@ class OilTrendChart extends StatefulWidget {
     this.height = OilSize.chartHeight,
   });
 
-  /// 已按 CycleDay 升序且 ChangeRate 非空的趋势点。
+  /// 已按发布日期升序排列的趋势点，且至少包含 92 号或 95 号之一的预估油价。
   final List<OilTrendPoint> points;
   final double height;
 
@@ -26,6 +28,7 @@ class OilTrendChart extends StatefulWidget {
 }
 
 class _OilTrendChartState extends State<OilTrendChart> {
+  /// 当前选中日期下标；为 null 表示未点选，不显示说明块与高亮。
   int? _selected;
 
   @override
@@ -42,7 +45,7 @@ class _OilTrendChartState extends State<OilTrendChart> {
     int bestIndex = 0;
     double bestDistance = double.infinity;
     for (int i = 0; i < widget.points.length; i++) {
-      final double distance = (geometry.pointAt(i).dx - position.dx).abs();
+      final double distance = (geometry.xAt(i) - position.dx).abs();
       if (distance < bestDistance) {
         bestDistance = distance;
         bestIndex = i;
@@ -55,6 +58,26 @@ class _OilTrendChartState extends State<OilTrendChart> {
   Widget build(BuildContext context) {
     final List<OilTrendPoint> points = widget.points;
     if (points.isEmpty) return SizedBox(height: widget.height);
+    final List<_TrendSeries> series = <_TrendSeries>[
+      _TrendSeries(
+        label: '92号',
+        color: OilColors.primary,
+        strokeWidth: 3,
+        radius: 4,
+        values: <double?>[
+          for (final OilTrendPoint point in points) point.price92,
+        ],
+      ),
+      _TrendSeries(
+        label: '95号',
+        color: OilColors.series95,
+        strokeWidth: 1.6,
+        radius: 2.4,
+        values: <double?>[
+          for (final OilTrendPoint point in points) point.price95,
+        ],
+      ),
+    ];
     return SizedBox(
       height: widget.height,
       width: double.infinity,
@@ -63,12 +86,13 @@ class _OilTrendChartState extends State<OilTrendChart> {
           final Size size = Size(constraints.maxWidth, widget.height);
           final _TrendGeometry geometry = _TrendGeometry(
             points: points,
+            series: series,
             size: size,
           );
-          final int selected = (_selected ?? points.length - 1)
-              .clamp(0, points.length - 1)
+          // 默认不选中；点击或拖动后按最近日期选中。
+          final int? selected = _selected
+              ?.clamp(0, points.length - 1)
               .toInt();
-          final Offset selectedPoint = geometry.pointAt(selected);
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTapDown: (TapDownDetails details) =>
@@ -86,7 +110,8 @@ class _OilTrendChartState extends State<OilTrendChart> {
                     ),
                   ),
                 ),
-                _buildTooltip(selectedPoint, size, points[selected]),
+                if (selected != null)
+                  _buildTooltip(geometry, size, points[selected], selected),
               ],
             ),
           );
@@ -95,20 +120,21 @@ class _OilTrendChartState extends State<OilTrendChart> {
     );
   }
 
-  Widget _buildTooltip(Offset point, Size size, OilTrendPoint item) {
-    const double width = 104;
-    const double height = 44;
-    final double left = (point.dx - width / 2)
+  Widget _buildTooltip(
+    _TrendGeometry geometry,
+    Size size,
+    OilTrendPoint item,
+    int index,
+  ) {
+    const double width = 128;
+    const double height = 64;
+    final double left = (geometry.xAt(index) - width / 2)
         .clamp(0.0, math.max(0.0, size.width - width))
         .toDouble();
-    final double top = point.dy - height - 12 < 0
-        ? point.dy + 14
-        : point.dy - height - 12;
-    final double? rate = item.changeRate;
-    final String rateText = rate == null
-        ? '--'
-        : '${rate.toStringAsFixed(2)}%';
-    final Color directionColor = oilDirectionColor(item.direction);
+    final double anchorY = geometry.topPointY(index) ?? geometry.plot.center.dy;
+    double top = anchorY - height - 12;
+    if (top < 0) top = anchorY + 14;
+    top = top.clamp(0.0, math.max(0.0, size.height - height)).toDouble();
     return Positioned(
       left: left,
       top: top,
@@ -116,7 +142,7 @@ class _OilTrendChartState extends State<OilTrendChart> {
       height: height,
       child: IgnorePointer(
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
           decoration: BoxDecoration(
             color: const Color(0xEB1F2A44),
             borderRadius: BorderRadius.circular(8),
@@ -133,7 +159,7 @@ class _OilTrendChartState extends State<OilTrendChart> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(
-                '第${item.cycleDay}个工作日',
+                oilTrendTooltipTitle(item),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -142,33 +168,17 @@ class _OilTrendChartState extends State<OilTrendChart> {
                   height: 1.2,
                 ),
               ),
+              const SizedBox(height: 4),
+              _TooltipRow(
+                color: OilColors.primary,
+                label: '92号',
+                value: oilFormatPrice(item.price92),
+              ),
               const SizedBox(height: 2),
-              Row(
-                children: <Widget>[
-                  Text(
-                    rateText,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      height: 1.2,
-                    ),
-                  ),
-                  if (item.direction.isNotEmpty) ...<Widget>[
-                    const SizedBox(width: 4),
-                    Text(
-                      oilDirectionArrow(item.direction),
-                      style: TextStyle(
-                        color: directionColor == OilColors.flat
-                            ? Colors.white
-                            : directionColor,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        height: 1.2,
-                      ),
-                    ),
-                  ],
-                ],
+              _TooltipRow(
+                color: OilColors.series95,
+                label: '95号',
+                value: oilFormatPrice(item.price95),
               ),
             ],
           ),
@@ -178,26 +188,99 @@ class _OilTrendChartState extends State<OilTrendChart> {
   }
 }
 
+class _TooltipRow extends StatelessWidget {
+  const _TooltipRow({
+    required this.color,
+    required this.label,
+    required this.value,
+  });
+
+  final Color color;
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: <Widget>[
+        Container(
+          width: 6,
+          height: 6,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.78),
+            fontSize: 10,
+            height: 1.2,
+          ),
+        ),
+        const Spacer(),
+        Text(
+          value,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            height: 1.2,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 一条折线序列：92 号或 95 号汽油的每日预估油价。
+class _TrendSeries {
+  const _TrendSeries({
+    required this.label,
+    required this.color,
+    required this.strokeWidth,
+    required this.radius,
+    required this.values,
+  });
+
+  final String label;
+  final Color color;
+  final double strokeWidth;
+  final double radius;
+
+  /// 每个趋势点对应的预估油价，缺失为 null。
+  final List<double?> values;
+}
+
 /// 图表坐标系：负责把数据值映射到像素，并生成纵轴刻度。
 class _TrendGeometry {
-  _TrendGeometry({required this.points, required Size size})
-    : plot = Rect.fromLTRB(
-        _leftAxis,
-        _topPad,
-        math.max(_leftAxis + 1, size.width - _rightPad),
-        math.max(_topPad + 1, size.height - _bottomPad),
-      ) {
-    double rawMin = 0;
-    double rawMax = 0;
-    for (final OilTrendPoint point in points) {
-      final double value = point.changeRate ?? 0;
-      rawMin = math.min(rawMin, value);
-      rawMax = math.max(rawMax, value);
+  _TrendGeometry({
+    required this.points,
+    required this.series,
+    required Size size,
+  }) : plot = Rect.fromLTRB(
+         _leftAxis,
+         _topPad,
+         math.max(_leftAxis + 1, size.width - _rightPad),
+         math.max(_topPad + 1, size.height - _bottomPad),
+       ) {
+    // 预估油价趋势不需要强制包含 0，按实际数据范围生成刻度即可。
+    double rawMin = double.infinity;
+    double rawMax = -double.infinity;
+    for (final _TrendSeries item in series) {
+      for (final double? value in item.values) {
+        if (value == null) continue;
+        rawMin = math.min(rawMin, value);
+        rawMax = math.max(rawMax, value);
+      }
     }
-    // 所有点同值或全为 0 时补一个区间，避免除零。
+    if (!rawMin.isFinite || !rawMax.isFinite) {
+      rawMin = 7;
+      rawMax = 9;
+    }
+    // 所有点同值时补一个区间，避免除零。
     if (rawMin == rawMax) {
-      rawMin -= 1;
-      rawMax += 1;
+      rawMin -= 0.1;
+      rawMax += 0.1;
     }
     final double step = _niceStep((rawMax - rawMin) / 4);
     tickStep = step;
@@ -205,28 +288,43 @@ class _TrendGeometry {
     maxValue = (rawMax / step).ceilToDouble() * step;
   }
 
-  static const double _leftAxis = 36;
+  static const double _leftAxis = 40;
   static const double _rightPad = 10;
   static const double _topPad = 14;
-  static const double _bottomPad = 22;
+  static const double _bottomPad = 26;
 
   final List<OilTrendPoint> points;
+  final List<_TrendSeries> series;
   final Rect plot;
 
   late final double minValue;
   late final double maxValue;
   late final double tickStep;
 
-  Offset pointAt(int index) {
-    final OilTrendPoint point = points[index];
-    final double value = point.changeRate ?? 0;
-    final double x = points.length == 1
-        ? plot.center.dx
-        : plot.left + plot.width * index / (points.length - 1);
+  double xAt(int index) {
+    if (points.length == 1) return plot.center.dx;
+    return plot.left + plot.width * index / (points.length - 1);
+  }
+
+  double yFor(double value) {
     final double ratio = maxValue == minValue
         ? 0.5
         : ((value - minValue) / (maxValue - minValue)).clamp(0.0, 1.0);
-    return Offset(x, plot.bottom - ratio * plot.height);
+    return plot.bottom - ratio * plot.height;
+  }
+
+  Offset pointAt(int index, double value) => Offset(xAt(index), yFor(value));
+
+  /// 某个横轴位置上所有序列中最高（y 最小）的数据点，用于定位提示框。
+  double? topPointY(int index) {
+    double? top;
+    for (final _TrendSeries item in series) {
+      final double? value = item.values[index];
+      if (value == null) continue;
+      final double y = yFor(value);
+      if (top == null || y < top) top = y;
+    }
+    return top;
   }
 
   List<double> get ticks {
@@ -261,7 +359,14 @@ class _OilTrendPainter extends CustomPainter {
   _OilTrendPainter({required this.geometry, required this.selected});
 
   final _TrendGeometry geometry;
-  final int selected;
+
+  /// 当前选中下标；为 null 时不画竖向虚线与高亮圈。
+  final int? selected;
+
+  static const TextStyle _axisStyle = TextStyle(
+    fontSize: 10,
+    color: OilColors.textHint,
+  );
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -270,48 +375,43 @@ class _OilTrendPainter extends CustomPainter {
     final Paint gridPaint = Paint()
       ..color = const Color(0xFFE9EEF7)
       ..strokeWidth = 1;
-    final Paint zeroPaint = Paint()
-      ..color = const Color(0xFFD5DEEC)
-      ..strokeWidth = 1;
 
-    // 横向网格线与纵轴刻度。
+    // 横向网格线与纵轴刻度（单位：元/升）。
     for (final double tick in geometry.ticks) {
       final double y = plot.bottom -
           (range == 0 ? 0.5 : (tick - geometry.minValue) / range) *
               plot.height;
-      canvas.drawLine(
-        Offset(plot.left, y),
-        Offset(plot.right, y),
-        tick.abs() < 1e-9 ? zeroPaint : gridPaint,
-      );
+      canvas.drawLine(Offset(plot.left, y), Offset(plot.right, y), gridPaint);
       _paintText(
         canvas,
         _tickLabel(tick),
         Offset(plot.left - 6, y),
         _TextAnchor.right,
-        const TextStyle(fontSize: 10, color: OilColors.textHint),
+        _axisStyle,
       );
     }
 
-    // 横轴刻度：本轮第几个工作日。
+    // 横轴刻度：按预测发布日期标注，空间不足时抽稀，但始终保留最新一天。
+    final int maxLabels = math.max(2, (plot.width / 34).floor());
+    final int step = geometry.points.length <= maxLabels
+        ? 1
+        : ((geometry.points.length - 1) / (maxLabels - 1)).ceil();
     for (int i = 0; i < geometry.points.length; i++) {
-      final Offset point = geometry.pointAt(i);
+      final bool isLast = i == geometry.points.length - 1;
+      if (step > 1 && !isLast && i % step != 0) continue;
       _paintText(
         canvas,
-        '${geometry.points[i].cycleDay}',
-        Offset(point.dx, plot.bottom + 12),
+        oilTrendAxisLabel(geometry.points[i]),
+        Offset(geometry.xAt(i), plot.bottom + 13),
         _TextAnchor.center,
-        const TextStyle(fontSize: 10, color: OilColors.textHint),
+        _axisStyle,
       );
     }
 
-    final List<Offset> offsets = <Offset>[
-      for (int i = 0; i < geometry.points.length; i++) geometry.pointAt(i),
-    ];
-
     // 选中点的竖向虚线。
-    if (offsets.length > 1) {
-      final double x = offsets[selected].dx;
+    final int? activeIndex = selected;
+    if (activeIndex != null && geometry.points.length > 1) {
+      final double x = geometry.xAt(activeIndex);
       final Paint dashPaint = Paint()
         ..color = OilColors.primary.withValues(alpha: 0.28)
         ..strokeWidth = 1;
@@ -324,65 +424,66 @@ class _OilTrendPainter extends CustomPainter {
       }
     }
 
-    if (offsets.length > 1) {
-      final Path line = _smoothPath(offsets, plot);
-      final Path area = Path.from(line)
-        ..lineTo(offsets.last.dx, plot.bottom)
-        ..lineTo(offsets.first.dx, plot.bottom)
-        ..close();
-      canvas.drawPath(
-        area,
-        Paint()
-          ..shader = LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: <Color>[
-              OilColors.primary.withValues(alpha: 0.24),
-              OilColors.primary.withValues(alpha: 0.0),
-            ],
-          ).createShader(plot),
-      );
-      canvas.drawPath(
-        line,
-        Paint()
-          ..color = OilColors.primary
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.4
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round,
-      );
+    for (final _TrendSeries item in geometry.series) {
+      _drawSeries(canvas, item);
+    }
+  }
+
+  void _drawSeries(Canvas canvas, _TrendSeries item) {
+    final Paint stroke = Paint()
+      ..color = item.color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = item.strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    // 连续非空值段连成平滑曲线；单点或缺失值断点不连线。
+    int index = 0;
+    while (index < geometry.points.length) {
+      if (item.values[index] == null) {
+        index++;
+        continue;
+      }
+      final List<Offset> run = <Offset>[];
+      int cursor = index;
+      while (cursor < geometry.points.length &&
+          item.values[cursor] != null) {
+        run.add(geometry.pointAt(cursor, item.values[cursor]!));
+        cursor++;
+      }
+      if (run.length > 1) {
+        canvas.drawPath(_smoothPath(run, geometry.plot), stroke);
+      }
+      index = cursor;
     }
 
-    // 数据点与选中高亮。
-    for (int i = 0; i < offsets.length; i++) {
-      final Offset point = offsets[i];
+    // 数据点；选中点加高亮光晕。95 号线条更细、点更小，与 92 号重叠时仍可分辨。
+    for (int i = 0; i < geometry.points.length; i++) {
+      final double? value = item.values[i];
+      if (value == null) continue;
+      final Offset point = geometry.pointAt(i, value);
       final bool active = i == selected;
       if (active) {
         canvas.drawCircle(
           point,
-          10,
-          Paint()..color = OilColors.primary.withValues(alpha: 0.14),
+          item.radius + 6,
+          Paint()..color = item.color.withValues(alpha: 0.16),
         );
       }
-      final double radius = active ? 5 : 3.2;
+      final double radius = active ? item.radius + 0.8 : item.radius;
       canvas.drawCircle(point, radius, Paint()..color = Colors.white);
       canvas.drawCircle(
         point,
         radius,
         Paint()
-          ..color = OilColors.primary
+          ..color = item.color
           ..style = PaintingStyle.stroke
-          ..strokeWidth = active ? 2.4 : 1.8,
+          ..strokeWidth = active ? 2.2 : 1.8,
       );
     }
   }
 
-  String _tickLabel(double value) {
-    if (value.abs() < 1e-9) return '0';
-    final double step = geometry.tickStep;
-    final int decimals = step >= 1 ? 0 : (step >= 0.1 ? 1 : 2);
-    return value.toStringAsFixed(decimals);
-  }
+  String _tickLabel(double value) => value.toStringAsFixed(2);
 
   Path _smoothPath(List<Offset> points, Rect plot) {
     final Path path = Path()..moveTo(points.first.dx, points.first.dy);
@@ -433,6 +534,7 @@ class _OilTrendPainter extends CustomPainter {
     return oldDelegate.selected != selected ||
         oldDelegate.geometry.plot != geometry.plot ||
         oldDelegate.geometry.points != geometry.points ||
+        oldDelegate.geometry.series != geometry.series ||
         oldDelegate.geometry.minValue != geometry.minValue ||
         oldDelegate.geometry.maxValue != geometry.maxValue;
   }

@@ -108,6 +108,26 @@ String oilWindowLabel(OilOverview overview) {
   return dateText.isEmpty ? '待公布' : '$dateText 24时';
 }
 
+/// 趋势图横轴日期标签：`MM-dd`（如 `12-24`）；日期缺失时显示 `--`。
+///
+/// 趋势列表是最近 10 个工作日的预估油价，按日期标注比「第 N 个工作日」更准确，
+/// 跨调价窗口时 CycleDay 可能重复，也不适合作为横轴。
+String oilTrendAxisLabel(OilTrendPoint point) {
+  final DateTime? date = point.publishDate;
+  if (date == null) return '--';
+  final String month = date.month.toString().padLeft(2, '0');
+  final String day = date.day.toString().padLeft(2, '0');
+  return '$month-$day';
+}
+
+/// 趋势图提示框标题：`12月24日 · 下调`；日期缺失时回落为 `油价预测`。
+String oilTrendTooltipTitle(OilTrendPoint point) {
+  final DateTime? date = point.publishDate;
+  final String base = date == null ? '油价预测' : '${date.month}月${date.day}日';
+  final String direction = point.direction.trim();
+  return direction.isEmpty ? base : '$base · $direction';
+}
+
 /// 数据日期短文本，如 `12月21日`，用于当天无数据回溯时标注来源日期。
 String oilFormatShortDate(DateTime date) => '${date.month}月${date.day}日';
 
