@@ -60,6 +60,8 @@ class ReaderShelfBook {
       lastReadChapterUrl: readerAsNullableString(
         json['ReadChapter'] ?? json['read_chapter'] ?? json['last_read_chapter_url'],
       ),
+      // 本地“打开过”记录依赖它按阅读时间排序与合并，必须回读。
+      lastReadAt: _parseTime(json['last_read_at'] ?? json['lastReadAt']),
       updateTime: _parseTime(json['UpdateTime'] ?? json['update_time']),
     );
   }

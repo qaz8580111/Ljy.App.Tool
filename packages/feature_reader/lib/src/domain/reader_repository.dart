@@ -7,12 +7,11 @@ import '../data/reader_chapter_cache.dart';
 import '../data/reader_exceptions.dart';
 import '../data/reader_storage.dart';
 
-/// 书架加载结果：`warning` 非空时表示远端刷新失败、当前展示的是本地缓存。
+/// 书架加载结果：列表始终来自服务端最新数据。
 class ReaderShelfResult {
-  const ReaderShelfResult({required this.books, this.warning});
+  const ReaderShelfResult({required this.books});
 
   final List<ReaderShelfBook> books;
-  final String? warning;
 }
 
 /// 阅读领域仓储：对表现层屏蔽接口差异、本地合并与缓存细节。
@@ -57,57 +56,32 @@ class ReaderRepository {
 
   // ---------------------------------------------------------------- 书架
 
-  /// 服务端书架 ∪ 本地阅读记录 − 本地隐藏集合。
+  /// 书架只展示服务端最新数据：不做本地缓存回落，也不合并本地阅读记录。
   ///
-  /// 远端失败时优先回落本地缓存；两者都为空才抛出异常。
+  /// 远端拉取失败时直接抛出异常，由表现层展示错误态或重试提示。
   Future<ReaderShelfResult> loadShelf({required String token}) async {
-    List<ReaderShelfBook> remote = const <ReaderShelfBook>[];
-    String? warning;
-    bool remoteLoaded = false;
-
-    try {
-      remote = await api.fetchShelf(token: token);
-      remoteLoaded = true;
-      if (storage.hasShelfCache) {
-        final Set<String> previousIds = storage
-            .readShelfCache()
-            .map((book) => book.bookId)
-            .toSet();
-        final Set<String> hidden = storage.readHiddenBookIds();
-        // 只恢复服务端从缺席变为存在的书，不撤销仍在服务端的本地移除。
-        final Iterable<String> restored = remote
-            .map((book) => book.bookId)
-            .where((id) => hidden.contains(id) && !previousIds.contains(id));
-        if (restored.isNotEmpty) await storage.unhideBooks(restored);
-      }
-      await storage.writeShelfCache(remote);
-    } on ReaderException catch (error) {
-      remote = storage.readShelfCache();
-      final List<ReaderShelfBook> opened = storage.readOpenedBooks();
-      if (remote.isEmpty && opened.isEmpty) {
-        rethrow;
-      }
-      warning = error.message;
+    final List<ReaderShelfBook> remote = await api.fetchShelf(token: token);
+    if (storage.hasShelfCache) {
+      final Set<String> previousIds = storage
+          .readShelfCache()
+          .map((book) => book.bookId)
+          .toSet();
+      final Set<String> hidden = storage.readHiddenBookIds();
+      // 只恢复服务端从缺席变为存在的书，不撤销仍在服务端的本地移除。
+      final Iterable<String> restored = remote
+          .map((book) => book.bookId)
+          .where((id) => hidden.contains(id) && !previousIds.contains(id));
+      if (restored.isNotEmpty) await storage.unhideBooks(restored);
     }
+    await storage.writeShelfCache(remote);
 
     final Set<String> hidden = storage.readHiddenBookIds();
-    final Map<String, ReaderShelfBook> merged = <String, ReaderShelfBook>{};
-    for (final ReaderShelfBook book in remote) {
-      if (hidden.contains(book.bookId)) continue;
-      merged[book.bookId] = _withRemoteChapterName(book);
-    }
-    for (final ReaderShelfBook opened in storage.readOpenedBooks()) {
-      if (hidden.contains(opened.bookId)) continue;
-      final ReaderShelfBook? existing = merged[opened.bookId];
-      if (existing == null && remoteLoaded) continue;
-      merged[opened.bookId] = existing == null
-          ? opened
-          : _mergeBook(remote: existing, local: opened);
-    }
-
-    final List<ReaderShelfBook> books = merged.values.toList()
+    final List<ReaderShelfBook> books = remote
+        .where((book) => !hidden.contains(book.bookId))
+        .map(_withRemoteChapterName)
+        .toList()
       ..sort(_sortByRecent);
-    return ReaderShelfResult(books: books, warning: warning);
+    return ReaderShelfResult(books: books);
   }
 
   /// 服务端只回传 `ReadChapter`（章节 Url），用章节标题缓存还原展示名。

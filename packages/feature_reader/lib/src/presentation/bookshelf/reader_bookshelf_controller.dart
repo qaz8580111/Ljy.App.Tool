@@ -57,7 +57,7 @@ class ReaderBookshelfController extends ChangeNotifier {
     try {
       final ReaderShelfResult result = await repository.loadShelf(token: token);
       books = result.books;
-      warning = result.warning;
+      warning = null;
       error = null;
       status = ReaderShelfStatus.ready;
     } on ReaderUnauthorizedException catch (exception) {
