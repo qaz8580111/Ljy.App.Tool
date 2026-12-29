@@ -1,7 +1,7 @@
 name: ljy_app_tool
 description: "满灵 - 多业务聚合的 Flutter iOS 超级 App 宿主。"
 publish_to: 'none'
-version: 1.6.2+19
+version: 1.6.3+20
 
 environment:
   sdk: ^3.14.2
@@ -59,6 +59,10 @@ dev_dependencies:
 # 锁定到仍提供该 API 的 0.15.6；flutter_html 修复后可删除本段。
 dependency_overrides:
   html: 0.15.6
+  # video_player_avfoundation 2.12.6 的 Swift 源码调用了 load(..., isolation:) 参数，
+  # 该参数仅 Swift 6.2 / Xcode 26 起提供；CI 使用 Xcode 16.4（Swift 6.1）会报
+  # "extra argument 'isolation' in call"。锁定到同 API 但未使用该参数的 2.12.0。
+  video_player_avfoundation: 2.12.0
 
 flutter:
   uses-material-design: true
