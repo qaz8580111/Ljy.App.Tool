@@ -5,6 +5,7 @@ import 'package:feature_attendance/feature_attendance.dart';
 import 'package:feature_blog/feature_blog.dart';
 import 'package:feature_files/feature_files.dart';
 import 'package:feature_ledger/feature_ledger.dart';
+import 'package:feature_live/feature_live.dart';
 import 'package:feature_mortgage/feature_mortgage.dart';
 import 'package:feature_oil/feature_oil.dart';
 import 'package:feature_reader/feature_reader.dart';
@@ -46,6 +47,7 @@ Future<void> bootstrap() async {
       MortgageModule(),
       SoftExamModule(),
       OilModule(),
+      LiveModule(),
     ],
   );
   await runtime.preload();

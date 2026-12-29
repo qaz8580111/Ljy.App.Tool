@@ -1,0 +1,31 @@
+name: feature_live
+description: 满灵 · 直播源聚合模块（输入聚合站 → 场次 → 多源线路 → 极简播放）。
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.14.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.12.0
+  cupertino_ui: ^1.1.7
+  http: ^1.6.0
+  html: 0.15.6
+  shared_preferences: ^2.3.0
+  video_player: ^2.14.0
+  webview_flutter: ^4.14.1
+  web: ^1.1.2
+
+  app_core:
+    path: ../app_core
+  app_ui:
+    path: ../app_ui
+  business_api:
+    path: ../business_api
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0

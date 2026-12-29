@@ -127,6 +127,44 @@ abstract final class AppRoutes {
   /// 油价：单页工具型业务，无子路由。
   static const String oil = '/oil';
 
+  /// 直播：模块根路径即聚合站输入与场次抓取页。
+  static const String live = '/live';
+
+  /// 线路聚合页，query 携带 `matchUrl` 与可选 `title`。
+  static const String liveSourcesPattern = '$live/sources';
+  static const String liveSourcesRelative = '/sources';
+
+  /// 手动捕获页（网页内点击播放自动嗅探），query 同线路聚合页。
+  static const String liveSnifferPattern = '$live/sniffer';
+  static const String liveSnifferRelative = '/sniffer';
+
+  /// 极简播放页，query 携带 `index`（当前线路下标），线路列表由模块内会话态传递。
+  static const String livePlayerPattern = '$live/player';
+  static const String livePlayerRelative = '/player';
+
+  /// 构造线路聚合深链。
+  static String liveSources({required String matchUrl, String title = ''}) {
+    final StringBuffer buffer = StringBuffer('$live/sources?matchUrl=')
+      ..write(Uri.encodeQueryComponent(matchUrl));
+    if (title.isNotEmpty) {
+      buffer.write('&title=${Uri.encodeQueryComponent(title)}');
+    }
+    return buffer.toString();
+  }
+
+  /// 构造手动捕获深链。
+  static String liveSniffer({required String matchUrl, String title = ''}) {
+    final StringBuffer buffer = StringBuffer('$live/sniffer?matchUrl=')
+      ..write(Uri.encodeQueryComponent(matchUrl));
+    if (title.isNotEmpty) {
+      buffer.write('&title=${Uri.encodeQueryComponent(title)}');
+    }
+    return buffer.toString();
+  }
+
+  /// 构造播放深链。
+  static String livePlayer({int index = 0}) => '$live/player?index=$index';
+
   /// 客观题 / 案例 / 模块 / 错题重温练习页。
   static const String softExamPracticePattern = '$softExam/practice';
   static const String softExamPracticeRelative = '/practice';
