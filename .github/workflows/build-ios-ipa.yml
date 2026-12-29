@@ -41,6 +41,7 @@ jobs:
           import json
           import os
           import subprocess
+          import sys
           import tempfile
           from pathlib import Path
 
@@ -70,26 +71,54 @@ jobs:
           if missing:
               raise SystemExit('::error::缺少有效配置项：' + ', '.join(missing))
 
+          log_dir = Path('build/ci_logs')
+          log_dir.mkdir(parents=True, exist_ok=True)
+          raw_log = log_dir / 'config-only.log'
+          safe_log = log_dir / 'config-only.safe.log'
+          sanitizer = Path(os.environ['GITHUB_WORKSPACE']) / '.github' / 'scripts' / 'sanitize_log.py'
+
           with tempfile.TemporaryDirectory(dir=os.environ['RUNNER_TEMP']) as temp:
               path = Path(temp) / 'ios-build-config.json'
               path.write_text(json.dumps({key: config[key] for key in keys}), encoding='utf-8')
-              result = subprocess.run([
-                  'flutter', 'build', 'ios', '--release', '--config-only',
-                  '--no-codesign', f'--dart-define-from-file={path}',
-              ], stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+              with raw_log.open('w', encoding='utf-8') as log:
+                  result = subprocess.run([
+                      'flutter', 'build', 'ios', '--release', '--config-only',
+                      '--no-codesign', f'--dart-define-from-file={path}',
+                  ], stdout=log, stderr=subprocess.STDOUT)
           if result.returncode:
+              subprocess.run([
+                  sys.executable, str(sanitizer),
+                  '--input', str(raw_log), '--output', str(safe_log),
+                  '--print-errors', '--annotate',
+                  '--title', 'Flutter 工程配置输出（已脱敏）',
+              ], check=False)
               raise SystemExit(f'::error::Flutter 工程配置失败（退出码 {result.returncode}）')
+          # 配置成功时也保留一份脱敏日志，便于排查 SPM 插件包生成问题。
+          subprocess.run([
+              sys.executable, str(sanitizer),
+              '--input', str(raw_log), '--output', str(safe_log),
+          ], check=True)
           PY
 
       # 直接调用 xcodebuild 并显式关闭签名，产出未签名的 Runner.app。
       - name: Build iOS (unsigned)
+        env:
+          IOS_BUILD_CONFIG_JSON: ${{ secrets.IOS_BUILD_CONFIG_JSON }}
         run: |
+          set -uo pipefail
           WORKSPACE="$GITHUB_WORKSPACE/ios/Runner.xcworkspace"
           if [ ! -f "$WORKSPACE/contents.xcworkspacedata" ]; then
             echo '::error::找不到 iOS 工程工作区：ios/Runner.xcworkspace'
             exit 1
           fi
-          if ! xcodebuild \
+          LOG_DIR="$GITHUB_WORKSPACE/build/ci_logs"
+          mkdir -p "$LOG_DIR"
+          RAW_LOG="$LOG_DIR/xcodebuild.raw.log"
+          SAFE_LOG="$LOG_DIR/xcodebuild.log"
+          # GitHub Actions 的 bash 默认开启 -e：必须把 xcodebuild 放在 if 条件里，
+          # 否则失败会直接中断脚本，后面的脱敏输出与 artifact 都不会执行。
+          # 公开仓库日志任何人可见：先把原始输出落盘，再脱敏后输出关键错误。
+          if xcodebuild \
             -workspace "$WORKSPACE" \
             -scheme Runner \
             -configuration Release \
@@ -100,10 +129,30 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             PROVISIONING_PROFILE_SPECIFIER="" \
-            build >/dev/null 2>&1; then
-            echo '::error::Xcode 构建失败；原始输出可能含编译配置，请在本地复现。'
-            exit 1
+            build >"$RAW_LOG" 2>&1; then
+            status=0
+          else
+            status=$?
           fi
+          SANITIZER="$GITHUB_WORKSPACE/.github/scripts/sanitize_log.py"
+          if [ "$status" -ne 0 ]; then
+            python3 "$SANITIZER" \
+              --input "$RAW_LOG" --output "$SAFE_LOG" \
+              --print-errors --annotate --title 'Xcode 构建日志关键错误' || true
+            echo "::error::Xcode 构建失败（退出码 $status）；完整脱敏日志见 artifact ios-build-logs。"
+            exit "$status"
+          fi
+          python3 "$SANITIZER" --input "$RAW_LOG" --output "$SAFE_LOG" || true
+
+      - name: Upload build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-logs
+          path: |
+            build/ci_logs/xcodebuild.log
+            build/ci_logs/config-only.safe.log
+          if-no-files-found: ignore
 
       - name: Package unsigned IPA
         run: |
