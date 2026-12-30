@@ -30,6 +30,12 @@ class MpegTsMuxer {
     _writePmt();
   }
 
+  /// 重新输出 PAT / PMT 表（每个 HLS 分片开头都需要，供播放器随时解析节目信息）。
+  void writeTables() {
+    _writePat();
+    _writePmt();
+  }
+
   /// 写入一个 H.264 访问单元（Annex-B 格式）。
   ///
   /// [dtsMs] / [ptsMs] 为毫秒时间戳（PTS = DTS + CTS），内部换算 90kHz。
@@ -126,8 +132,7 @@ class MpegTsMuxer {
       // adaptLen < 0 表示 payload 刚好占满 184 字节，无需适配字段；
       // adaptLen == 0 时仍需 1 字节的适配字段长度（值为 0），否则会多拷 1 字节。
       final bool hasAdapt = adaptLen >= 0;
-      packet[3] =
-          (hasAdapt ? 0x30 : 0x10) | (_nextContinuity(pid) & 0x0F);
+      packet[3] = (hasAdapt ? 0x30 : 0x10) | (_nextContinuity(pid) & 0x0F);
 
       int payloadStart = 4;
       if (hasAdapt) {
@@ -148,12 +153,7 @@ class MpegTsMuxer {
         payloadStart = 5 + adaptLen;
       }
       final int copyLen = 188 - payloadStart;
-      packet.setRange(
-        payloadStart,
-        payloadStart + copyLen,
-        pes,
-        offset,
-      );
+      packet.setRange(payloadStart, payloadStart + copyLen, pes, offset);
       offset += copyLen;
       _output.add(packet);
     }

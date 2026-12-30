@@ -136,3 +136,62 @@ const String kSnifferScript = r'''
   }
 })();
 ''';
+
+/// 由 Dart 侧定时主动拉取的探测脚本（不依赖页面内 setInterval）。
+///
+/// iOS 离屏 WKWebView 会节流页面定时器，导致注入脚本的周期扫描失效；
+/// 这里由原生侧调用 `runJavaScriptReturningResult` 主动读取 DOM 与资源记录，
+/// 返回 JSON 数组：`[{"type":"media|iframe","url":"..."}]`。
+const String kSnifferProbeScript = r'''
+(function () {
+  try {
+    var out = [];
+    var seen = {};
+    var MEDIA = /\.(m3u8|flv|mp4)(\?|$)/i;
+    function push(type, raw) {
+      if (!raw) return;
+      var url = String(raw)
+        .replace(/\\\//g, '/')
+        .replace(/&amp;/g, '&')
+        .trim();
+      if (!url) return;
+      try { url = new URL(url, location.href).href; } catch (e) {}
+      var key = type + '|' + url;
+      if (seen[key]) return;
+      seen[key] = 1;
+      out.push({ type: type, url: url });
+    }
+    var nodes = document.querySelectorAll('video, video source, iframe[src], embed[src], object[data]');
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      var url = el.currentSrc || el.src || el.data || '';
+      if (!url && el.getAttribute) {
+        url = el.getAttribute('src') || el.getAttribute('data') || '';
+      }
+      if (!url) continue;
+      var tag = (el.tagName || '').toUpperCase();
+      if (MEDIA.test(url)) {
+        push('media', url);
+      } else if (tag === 'IFRAME' || tag === 'EMBED' || tag === 'OBJECT') {
+        push('iframe', url);
+      }
+    }
+    try {
+      var entries = performance.getEntriesByType('resource') || [];
+      for (var j = 0; j < entries.length; j++) {
+        var name = entries[j].name || '';
+        if (MEDIA.test(name)) push('media', name);
+      }
+    } catch (e) {}
+    try {
+      var html = document.documentElement ? document.documentElement.innerHTML : '';
+      var re = /https?:\/\/[^\s"'<>\\]+?\.(?:m3u8|flv|mp4)(?:\?[^\s"'<>\\]*)?/gi;
+      var match;
+      while ((match = re.exec(html)) !== null) push('media', match[0]);
+    } catch (e) {}
+    return JSON.stringify(out);
+  } catch (e) {
+    return '[]';
+  }
+})()
+''';

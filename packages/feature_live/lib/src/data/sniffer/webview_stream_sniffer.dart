@@ -61,6 +61,7 @@ class WebViewSniffSession implements StreamSniffSession {
   WebViewController? _controller;
   Timer? _hardTimer;
   Timer? _settleTimer;
+  Timer? _pollTimer;
   bool _disposed = false;
   int _depth = 0;
   String? _lastError;
@@ -88,7 +89,6 @@ class WebViewSniffSession implements StreamSniffSession {
   WebViewController _createController() {
     final WebViewController controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setUserAgent(userAgent ?? kLiveUserAgent)
       ..setBackgroundColor(const Color(0x00000000))
       ..addJavaScriptChannel('LjyLiveSniff', onMessageReceived: _onMessage)
       ..setOnJavaScriptAlertDialog(
@@ -114,8 +114,21 @@ class WebViewSniffSession implements StreamSniffSession {
           },
         ),
       );
-    _load(controller, pageUri.toString());
+    unawaited(_prepareAndLoad(controller, pageUri.toString()));
+    _pollTimer ??= Timer.periodic(
+      const Duration(milliseconds: 1200),
+      (_) => unawaited(_poll()),
+    );
     return controller;
+  }
+
+  Future<void> _prepareAndLoad(WebViewController controller, String url) async {
+    try {
+      await controller.setUserAgent(userAgent ?? kLiveUserAgent);
+    } on Object {
+      // 设置 UA 失败时仍尝试加载，避免直接放弃嗅探。
+    }
+    await _load(controller, url);
   }
 
   Future<void> _load(WebViewController controller, String url) async {
@@ -123,6 +136,44 @@ class WebViewSniffSession implements StreamSniffSession {
       await controller.loadRequest(Uri.parse(url));
     } on Object catch (error) {
       _lastError = error.toString();
+    }
+  }
+
+  /// 原生侧主动轮询 DOM 与资源记录：iOS 离屏 WKWebView 会节流页面定时器，
+  /// 注入脚本的 setInterval 可能不再触发，这里保证 SPA 后渲染出的 iframe 仍能被捕获。
+  Future<void> _poll() async {
+    final WebViewController? controller = _controller;
+    if (_disposed || controller == null) return;
+    final Object raw;
+    try {
+      raw = await controller.runJavaScriptReturningResult(kSnifferProbeScript);
+    } on Object {
+      return;
+    }
+    if (_disposed) return;
+    String text = raw.toString();
+    if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) {
+      try {
+        final Object? decoded = jsonDecode(text);
+        if (decoded is String) text = decoded;
+      } on Object {
+        // 不是 JSON 字符串时按原文处理。
+      }
+    }
+    if (text.isEmpty || text == '[]') return;
+    try {
+      final Object? decoded = jsonDecode(text);
+      if (decoded is! List) return;
+      for (final Object? item in decoded) {
+        if (item is! Map) continue;
+        _handleCaptured(
+          item['type']?.toString() ?? '',
+          unescapeUrlText(item['url']?.toString() ?? ''),
+          pageUri.toString(),
+        );
+      }
+    } on Object {
+      // 忽略非法探测结果。
     }
   }
 
@@ -141,26 +192,31 @@ class WebViewSniffSession implements StreamSniffSession {
     try {
       final Object? decoded = jsonDecode(message.message);
       if (decoded is! Map) return;
-      final String type = decoded['type']?.toString() ?? '';
-      final String url = unescapeUrlText(decoded['url']?.toString() ?? '');
-      final String page = decoded['page']?.toString() ?? pageUri.toString();
-      if (url.isEmpty) return;
-      if (type == 'iframe') {
-        final String? embedded = extractEmbeddedMediaUrl(url);
-        if (embedded != null) {
-          _addMedia(embedded, referer: url);
-          return;
-        }
-        if (_iframes.putIfAbsent(url, () => page) == page) {
-          _iframeQueue.add(url);
-        }
-        return;
-      }
-      if (type != 'media') return;
-      _addMedia(url, referer: page);
+      _handleCaptured(
+        decoded['type']?.toString() ?? '',
+        unescapeUrlText(decoded['url']?.toString() ?? ''),
+        decoded['page']?.toString() ?? pageUri.toString(),
+      );
     } on Object {
       // 忽略非法消息。
     }
+  }
+
+  void _handleCaptured(String type, String url, String page) {
+    if (_disposed || url.isEmpty) return;
+    if (type == 'iframe') {
+      final String? embedded = extractEmbeddedMediaUrl(url);
+      if (embedded != null) {
+        _addMedia(embedded, referer: url);
+        return;
+      }
+      if (_iframes.putIfAbsent(url, () => page) == page) {
+        _iframeQueue.add(url);
+      }
+      return;
+    }
+    if (type != 'media') return;
+    _addMedia(url, referer: page);
   }
 
   void _addMedia(String url, {required String referer}) {
@@ -206,6 +262,8 @@ class WebViewSniffSession implements StreamSniffSession {
     }
     _settleTimer?.cancel();
     _hardTimer?.cancel();
+    _pollTimer?.cancel();
+    _pollTimer = null;
     _done.complete(List<LiveStream>.unmodifiable(_streams.values));
   }
 
@@ -218,6 +276,8 @@ class WebViewSniffSession implements StreamSniffSession {
     _disposed = true;
     _hardTimer?.cancel();
     _settleTimer?.cancel();
+    _pollTimer?.cancel();
+    _pollTimer = null;
     if (!_done.isCompleted) {
       _done.complete(List<LiveStream>.unmodifiable(_streams.values));
     }

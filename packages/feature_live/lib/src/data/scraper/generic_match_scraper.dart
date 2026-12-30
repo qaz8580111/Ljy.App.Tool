@@ -87,8 +87,10 @@ class GenericMatchScraper implements MatchScraper {
     final List<LiveMatch> matches = parseMatches(html, siteUri);
     if (matches.isNotEmpty) return matches;
     // 直接粘贴某场次详情页：页面带媒体地址、内嵌页或 JRS 线路容器时，视为单场次。
-    final bool hasStream = extractMediaUrls(html, base: siteUri.toString())
-        .isNotEmpty;
+    final bool hasStream = extractMediaUrls(
+      html,
+      base: siteUri.toString(),
+    ).isNotEmpty;
     final bool hasIframe = extractIframes(html, siteUri).isNotEmpty;
     final bool hasJrsHolder =
         html.contains('id="zhibo_btn"') || html.contains("id='zhibo_btn'");
@@ -137,10 +139,7 @@ class GenericMatchScraper implements MatchScraper {
     return const <LiveStream>[];
   }
 
-  Future<List<LiveStream>> _streamsFromPage(
-    String html,
-    Uri detailUri,
-  ) async {
+  Future<List<LiveStream>> _streamsFromPage(String html, Uri detailUri) async {
     final List<LiveStream> streams = _streamsFromHtml(
       html,
       detailUri,
@@ -150,7 +149,7 @@ class GenericMatchScraper implements MatchScraper {
     final dom.Document document = html_parser.parse(html);
     // JRS 系站点：线路藏在 #zhibo_btn 的属性与 a[data-id] 里，需要二次请求解析出播放页。
     final List<LiveStream> jrs = await _parseJrsStreams(document, detailUri);
-    if (jrs.isNotEmpty) return jrs;
+    if (jrs.isNotEmpty) return _expandJrsPages(jrs);
     // 详情页直接给出播放页链接（如 guangyuanfurnace：/play/123886_1.html）。
     final List<LiveStream> playPages = await _parsePlayPageLinks(
       document,
@@ -228,8 +227,9 @@ class GenericMatchScraper implements MatchScraper {
     Uri siteUri,
   ) {
     final List<LiveMatch> result = <LiveMatch>[];
-    for (final dom.Element script
-        in document.querySelectorAll('script[type="application/ld+json"]')) {
+    for (final dom.Element script in document.querySelectorAll(
+      'script[type="application/ld+json"]',
+    )) {
       final String raw = script.text.trim();
       if (raw.isEmpty) continue;
       Object? decoded;
@@ -344,9 +344,7 @@ class GenericMatchScraper implements MatchScraper {
       if (url == null) continue;
       final String home = _cleanText(block.querySelector('.home')?.text ?? '');
       final String away = _cleanText(block.querySelector('.away')?.text ?? '');
-      String title = home.isNotEmpty && away.isNotEmpty
-          ? '$home VS $away'
-          : '';
+      String title = home.isNotEmpty && away.isNotEmpty ? '$home VS $away' : '';
       if (title.isEmpty) {
         final String desc = _cleanText(
           '${link.attributes['alt'] ?? ''} ${link.attributes['title'] ?? ''}',
@@ -433,8 +431,9 @@ class GenericMatchScraper implements MatchScraper {
     Uri siteUri,
   ) {
     final List<LiveMatch> result = <LiveMatch>[];
-    for (final dom.Element anchor
-        in document.querySelectorAll('a.live-item[href]')) {
+    for (final dom.Element anchor in document.querySelectorAll(
+      'a.live-item[href]',
+    )) {
       final String? url = resolveStreamUrl(
         anchor.attributes['href'] ?? '',
         base: siteUri.toString(),
@@ -558,14 +557,14 @@ class GenericMatchScraper implements MatchScraper {
 
   /// 导航站详情页 JS 里的 `ADVS.signal` 线路数组（如 8d6.net）。
   static List<LiveStream> _parseAdvsSignals(String html, Uri detailUri) {
-    final RegExpMatch? signalMatch = RegExp(
-      r'signal\s*:\s*(\[[^\]]*\])',
-    ).firstMatch(html);
+    final RegExpMatch? signalMatch = RegExp(r'signal\s*:\s*(\[[^\]]*\])')
+        .firstMatch(html);
     if (signalMatch == null) return const <LiveStream>[];
     final String param =
-        RegExp(
-          r'''PARAM\s*=\s*["']([^"']+)["']''',
-        ).firstMatch(html)?.group(1)?.trim() ??
+        RegExp(r'''PARAM\s*=\s*["']([^"']+)["']''')
+            .firstMatch(html)
+            ?.group(1)
+            ?.trim() ??
         '';
     final List<LiveStream> result = <LiveStream>[];
     final Iterable<RegExpMatch> entries = RegExp(
@@ -716,6 +715,60 @@ class GenericMatchScraper implements MatchScraper {
     return resolved;
   }
 
+  /// JRS 系线路的落地页多为第三方 SPA（如 hxrvy）：静态 HTML 只有空壳，
+  /// 原生端用隐藏 WebView 渲染后从渲染出的 iframe 中提取真实 m3u8，
+  /// 生成直连线路优先播放，网页线路仍保留作兜底。
+  Future<List<LiveStream>> _expandJrsPages(List<LiveStream> jrs) async {
+    final List<LiveStream> direct = jrs
+        .where((LiveStream s) => s.playable)
+        .toList(growable: false);
+    final List<LiveStream> pages = jrs
+        .where((LiveStream s) => !s.playable)
+        .toList(growable: false);
+    final PageRenderer? renderer = _renderer;
+    if (pages.isEmpty || renderer == null || !renderer.isSupported) return jrs;
+    final List<LiveStream?> rendered = await Future.wait(
+      pages.take(2).map(_resolveRenderedPage),
+    );
+    final List<LiveStream> result = <LiveStream>[...direct];
+    final Set<String> seen = <String>{};
+    for (final LiveStream? item in rendered) {
+      if (item != null && seen.add(dedupeKey(item.url))) result.add(item);
+    }
+    result.addAll(pages);
+    return result;
+  }
+
+  /// 渲染单个 SPA 播放页并提取直连媒体；未命中返回 null。
+  Future<LiveStream?> _resolveRenderedPage(LiveStream page) async {
+    final Uri? uri = Uri.tryParse(page.url);
+    if (uri == null) return null;
+    final String? html = await _renderHtml(uri);
+    if (html == null || html.isEmpty) return null;
+    final List<String> candidates = <String>[];
+    for (final String frame in extractIframes(html, uri)) {
+      final String? embedded = extractEmbeddedMediaUrl(frame);
+      if (embedded != null) candidates.add(embedded);
+    }
+    candidates.addAll(extractMediaUrls(html, base: page.url));
+    for (final String candidate in candidates) {
+      final LiveStreamKind kind = detectStreamKind(candidate);
+      if (kind == LiveStreamKind.unknown || kind == LiveStreamKind.page) {
+        continue;
+      }
+      final String label = page.label.trim();
+      return LiveStream(
+        url: candidate,
+        kind: kind,
+        label: label.isEmpty ? '直连线路' : '$label·直连',
+        quality: detectQuality(candidate),
+        referer: page.url,
+        origin: 'adapter',
+      );
+    }
+    return null;
+  }
+
   Future<LiveStream?> _resolveJrsSource(
     String seedUrl, {
     required String label,
@@ -859,8 +912,9 @@ class GenericMatchScraper implements MatchScraper {
     final dom.Document document = html_parser.parse(html);
     final Set<String> seen = <String>{};
     final List<String> result = <String>[];
-    for (final dom.Element element
-        in document.querySelectorAll('iframe[src], embed[src]')) {
+    for (final dom.Element element in document.querySelectorAll(
+      'iframe[src], embed[src]',
+    )) {
       final String? url = resolveStreamUrl(
         element.attributes['src'] ?? '',
         base: baseUri.toString(),
@@ -879,8 +933,7 @@ class GenericMatchScraper implements MatchScraper {
     final String ref = referer ?? pageUri.toString();
     final List<LiveStream> result = <LiveStream>[];
     int index = 1;
-    for (final String url
-        in extractMediaUrls(html, base: pageUri.toString())) {
+    for (final String url in extractMediaUrls(html, base: pageUri.toString())) {
       final LiveStreamKind kind = detectStreamKind(url);
       if (kind == LiveStreamKind.unknown) continue;
       result.add(
@@ -902,10 +955,7 @@ class GenericMatchScraper implements MatchScraper {
 
   static String _stripLiveSuffix(String text) {
     return _cleanText(
-      text.replaceAll(
-        RegExp(r'\s*(比赛|高清|免费|在线|无插件)?直播\s*$'),
-        '',
-      ),
+      text.replaceAll(RegExp(r'\s*(比赛|高清|免费|在线|无插件)?直播\s*$'), ''),
     );
   }
 

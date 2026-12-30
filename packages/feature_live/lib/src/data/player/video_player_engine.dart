@@ -21,6 +21,13 @@ class VideoPlayerPlaybackEngine implements StreamPlaybackEngine {
   PlaybackSnapshot _snapshot = const PlaybackSnapshot();
   bool _disposed = false;
 
+  /// 缓冲/播放卡死看门狗：初始化成功但长时间无画面时主动报错，交给上层自动切源或兜底。
+  static const Duration _watchdogInterval = Duration(seconds: 3);
+  static const int _stalledTickLimit = 5;
+  Timer? _watchdog;
+  Duration _lastWatchedPosition = Duration.zero;
+  int _stalledTicks = 0;
+
   @override
   PlaybackSnapshot get snapshot => _snapshot;
 
@@ -83,6 +90,7 @@ class VideoPlayerPlaybackEngine implements StreamPlaybackEngine {
       }
       await controller.play();
       _emit(_map(controller.value));
+      _startWatchdog(controller);
     } on Object catch (failure) {
       if (_controller == controller) {
         _emit(
@@ -126,6 +134,7 @@ class VideoPlayerPlaybackEngine implements StreamPlaybackEngine {
   }
 
   Future<void> _releaseResources() async {
+    _stopWatchdog();
     final FlvHlsRelay? relay = _relay;
     _relay = null;
     if (relay != null) {
@@ -163,6 +172,48 @@ class VideoPlayerPlaybackEngine implements StreamPlaybackEngine {
     final VideoPlayerController? controller = _controller;
     if (_disposed || controller == null) return;
     _emit(_map(controller.value));
+  }
+
+  void _startWatchdog(VideoPlayerController controller) {
+    _stopWatchdog();
+    _lastWatchedPosition = controller.value.position;
+    _stalledTicks = 0;
+    _watchdog = Timer.periodic(_watchdogInterval, (Timer timer) {
+      if (_disposed || _controller != controller) {
+        timer.cancel();
+        return;
+      }
+      final VideoPlayerValue value = controller.value;
+      if (!value.isInitialized || value.hasError) return;
+      if (!value.isPlaying && !value.isBuffering) {
+        // 用户暂停或播放结束不视为卡死。
+        _stalledTicks = 0;
+        _lastWatchedPosition = value.position;
+        return;
+      }
+      if (value.position >
+          _lastWatchedPosition + const Duration(milliseconds: 200)) {
+        _lastWatchedPosition = value.position;
+        _stalledTicks = 0;
+        return;
+      }
+      _stalledTicks++;
+      if (_stalledTicks >= _stalledTickLimit) {
+        _stopWatchdog();
+        _emit(
+          const PlaybackSnapshot(
+            phase: PlaybackPhase.error,
+            error: '线路长时间无画面，已自动切换',
+          ),
+        );
+      }
+    });
+  }
+
+  void _stopWatchdog() {
+    _watchdog?.cancel();
+    _watchdog = null;
+    _stalledTicks = 0;
   }
 
   PlaybackSnapshot _map(VideoPlayerValue value) {

@@ -22,7 +22,7 @@ class HlsSegment {
 ///
 /// 这样 iOS 系统 AVPlayer 就能直接播放原本只支持 FLV 的线路。
 class FlvHlsRemuxer {
-  FlvHlsRemuxer({this.segmentDurationMs = 2000, this.maxSegments = 6});
+  FlvHlsRemuxer({this.segmentDurationMs = 2000, this.maxSegments = 10});
 
   final int segmentDurationMs;
   final int maxSegments;
@@ -46,12 +46,17 @@ class FlvHlsRemuxer {
 
   /// 当前播放列表文本（供 AVPlayer 轮询）。
   String playlist() {
+    if (_segments.isEmpty) return '';
+    // 分片按关键帧对齐，实际时长可能略超 2 秒，TARGETDURATION 取窗口内最大值。
+    int maxDurationMs = segmentDurationMs;
+    for (final HlsSegment segment in _segments) {
+      final int ms = (segment.durationSeconds * 1000).round();
+      if (ms > maxDurationMs) maxDurationMs = ms;
+    }
     final StringBuffer buffer = StringBuffer()
       ..writeln('#EXTM3U')
       ..writeln('#EXT-X-VERSION:3')
-      ..writeln(
-        '#EXT-X-TARGETDURATION:${(segmentDurationMs / 1000).ceil()}',
-      )
+      ..writeln('#EXT-X-TARGETDURATION:${(maxDurationMs / 1000).ceil()}')
       ..writeln('#EXT-X-MEDIA-SEQUENCE:${_segments.first.sequence}')
       ..writeln('#EXT-X-INDEPENDENT-SEGMENTS');
     for (final HlsSegment segment in _segments) {
@@ -109,8 +114,7 @@ class FlvHlsRemuxer {
     if (config == null) return;
     final bool keyframe = frameType == 1;
     if (!_started && !keyframe) return; // 从首个关键帧开始解码
-    final int cts =
-        ((payload[2] << 16) | (payload[3] << 8) | payload[4]);
+    final int cts = ((payload[2] << 16) | (payload[3] << 8) | payload[4]);
     final int signedCts = cts >= 0x800000 ? cts - 0x1000000 : cts;
     final Uint8List annexB = config.toAnnexB(
       Uint8List.sublistView(payload, 5),
@@ -121,20 +125,24 @@ class FlvHlsRemuxer {
       _started = true;
       _baseDtsMs = tag.timestampMs;
       _segmentStartMs = tag.timestampMs;
+    } else if (keyframe &&
+        tag.timestampMs - _segmentStartMs >= segmentDurationMs) {
+      // 只在关键帧处切分，保证每个分片都能独立解码（AVPlayer 的硬性要求）。
+      _flushSegment(tag.timestampMs - _segmentStartMs);
+      _segmentStartMs = tag.timestampMs;
     }
-    _cutSegmentIfNeeded(tag.timestampMs);
     final int dts = tag.timestampMs - _baseDtsMs;
     _muxer.writeVideo(annexB, dtsMs: dts, ptsMs: dts + signedCts);
   }
 
   void _onAudioTag(FlvTag tag) {
-    if (!_started) return;
     final Uint8List payload = tag.payload;
     if (payload.length < 2) return;
     final int soundFormat = (payload[0] >> 4) & 0x0F;
     if (soundFormat != 10) return; // 仅 AAC，其他音频格式直接忽略（静音视频）
     final int packetType = payload[1];
     if (packetType == 0) {
+      // AAC 序列头可能出现在首个关键帧之前，必须提前解析，否则首段会丢失音频配置。
       final AacConfig? parsed = AacConfig.parse(
         Uint8List.sublistView(payload, 2),
       );
@@ -144,7 +152,7 @@ class FlvHlsRemuxer {
       }
       return;
     }
-    if (packetType != 1) return;
+    if (!_started || packetType != 1) return;
     final AacConfig? config = _aac;
     if (config == null) return;
     final Uint8List raw = Uint8List.sublistView(payload, 2);
@@ -153,20 +161,15 @@ class FlvHlsRemuxer {
       ..add(config.adtsHeader(raw.length))
       ..add(raw);
     final Uint8List frame = frameBuilder.takeBytes();
-    _cutSegmentIfNeeded(tag.timestampMs);
+    // 音频不参与切分，避免在非关键帧位置截断视频导致分片无法独立解码。
     _muxer.writeAudio(frame, dtsMs: tag.timestampMs - _baseDtsMs);
-  }
-
-  void _cutSegmentIfNeeded(int timestampMs) {
-    final int elapsed = timestampMs - _segmentStartMs;
-    if (elapsed < segmentDurationMs) return;
-    _flushSegment(elapsed);
-    _segmentStartMs = timestampMs;
   }
 
   void _flushSegment(int durationMs) {
     final Uint8List bytes = _muxer.takeBytes();
     if (bytes.isEmpty) return;
+    // 下一个分片开头重新写入 PAT / PMT，播放器从任意分片起播都能解析节目信息。
+    _muxer.writeTables();
     final HlsSegment segment = HlsSegment(
       sequence: _nextSequence++,
       bytes: bytes,

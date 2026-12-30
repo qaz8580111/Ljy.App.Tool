@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../domain/services/page_renderer.dart';
@@ -30,7 +31,6 @@ class WebViewPageRenderer implements PageRenderer {
     final Completer<void> loaded = Completer<void>();
     final WebViewController controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setUserAgent(userAgent ?? kLiveUserAgent)
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageFinished: (String url) {
@@ -44,6 +44,7 @@ class WebViewPageRenderer implements PageRenderer {
         ),
       );
     try {
+      await controller.setUserAgent(userAgent ?? kLiveUserAgent);
       await controller.loadRequest(uri);
       await loaded.future.timeout(timeout);
       // 等待前端脚本请求接口并完成渲染；多次采样取内容更完整的一份，兼容 SPA 渐进渲染。
