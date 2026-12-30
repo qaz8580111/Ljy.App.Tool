@@ -199,8 +199,8 @@ class VideoPlayerPlaybackEngine implements StreamPlaybackEngine {
         ? null
         : Uri.tryParse(stream.referer);
     return <String, String>{
-      ...stream.headers,
       'User-Agent': kLiveUserAgent,
+      ...stream.headers,
       if (stream.referer.isNotEmpty) 'Referer': stream.referer,
       if (refererUri != null && refererUri.host.isNotEmpty)
         'Origin': '${refererUri.scheme}://${refererUri.host}',

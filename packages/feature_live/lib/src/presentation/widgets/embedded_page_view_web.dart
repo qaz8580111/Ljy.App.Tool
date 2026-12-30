@@ -8,9 +8,16 @@ import 'package:web/web.dart' as web;
 /// sandbox 不授予 allow-top-navigation / allow-popups，第三方页面无法把整个
 /// 预览标签页跳走，返回键始终可用。
 class EmbeddedPageView extends StatefulWidget {
-  const EmbeddedPageView({super.key, required this.url});
+  const EmbeddedPageView({
+    super.key,
+    required this.url,
+    this.userAgent,
+  });
 
   final String url;
+
+  /// 浏览器 iframe 无法自定义 UA，保留字段以与原生端接口一致。
+  final String? userAgent;
 
   @override
   State<EmbeddedPageView> createState() => _EmbeddedPageViewState();

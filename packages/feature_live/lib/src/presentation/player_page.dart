@@ -227,6 +227,17 @@ class _PlayerPageState extends State<PlayerPage> {
     );
   }
 
+  /// 取线路指定的 User-Agent（忽略大小写），供内嵌网页按站点要求打开。
+  static String? _userAgentOf(LiveStream stream) {
+    for (final MapEntry<String, String> entry in stream.headers.entries) {
+      if (entry.key.toLowerCase() == 'user-agent') {
+        final String value = entry.value.trim();
+        return value.isEmpty ? null : value;
+      }
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final PlaybackSnapshot snapshot = _controller.snapshot;
@@ -245,6 +256,7 @@ class _PlayerPageState extends State<PlayerPage> {
                 child: EmbeddedPageView(
                   key: ValueKey<String>(stream.url),
                   url: stream.url,
+                  userAgent: _userAgentOf(stream),
                 ),
               )
             else if (snapshot.phase != PlaybackPhase.idle && !snapshot.isError)

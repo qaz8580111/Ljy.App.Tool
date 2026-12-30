@@ -55,7 +55,7 @@ class LiveFetcher {
       ...headers,
       if (referer != null && referer.isNotEmpty) 'Referer': referer,
     };
-    final Uri target = _useProxy ? _proxyUri(uri, referer) : uri;
+    final Uri target = _useProxy ? _proxyUri(uri, referer, merged) : uri;
     final http.Client client = _clientFactory();
     try {
       final http.Response response = await client
@@ -139,7 +139,7 @@ class LiveFetcher {
       ...headers,
       if (referer != null && referer.isNotEmpty) 'Referer': referer,
     };
-    final Uri target = _useProxy ? _proxyUri(uri, referer) : uri;
+    final Uri target = _useProxy ? _proxyUri(uri, referer, merged) : uri;
     final http.Client client = _clientFactory();
     try {
       final http.Request request = http.Request('GET', target)
@@ -166,7 +166,7 @@ class LiveFetcher {
     }
   }
 
-  Uri _proxyUri(Uri uri, String? referer) {
+  Uri _proxyUri(Uri uri, String? referer, Map<String, String> headers) {
     final String base = _proxyBase.endsWith('/')
         ? _proxyBase.substring(0, _proxyBase.length - 1)
         : _proxyBase;
@@ -176,6 +176,18 @@ class LiveFetcher {
     if (referer != null && referer.isNotEmpty) {
       buffer.write('&referer=${Uri.encodeQueryComponent(referer)}');
     }
+    // 本地代理默认用移动 UA，站点需要桌面 UA 时透传给代理。
+    final String userAgent = _userAgentOf(headers);
+    if (userAgent.isNotEmpty && userAgent != kLiveUserAgent) {
+      buffer.write('&ua=${Uri.encodeQueryComponent(userAgent)}');
+    }
     return Uri.parse(buffer.toString());
+  }
+
+  static String _userAgentOf(Map<String, String> headers) {
+    for (final MapEntry<String, String> entry in headers.entries) {
+      if (entry.key.toLowerCase() == 'user-agent') return entry.value.trim();
+    }
+    return '';
   }
 }

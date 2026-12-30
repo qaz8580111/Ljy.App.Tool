@@ -10,6 +10,7 @@ import 'data/resolver/proxy_page_media_resolver.dart';
 import 'data/scraper/adapter_registry.dart';
 import 'data/scraper/anlan_match_scraper.dart';
 import 'data/scraper/generic_match_scraper.dart';
+import 'data/scraper/jytv_match_scraper.dart';
 import 'data/scraper/stream_prober.dart';
 import 'data/session/live_session_store.dart';
 import 'data/sniffer/webview_stream_sniffer.dart';
@@ -118,6 +119,7 @@ class LiveModule extends AppModule {
     locator.registerLazySingleton<AdapterRegistry>(
       (ServiceLocator locator) => AdapterRegistry(<MatchScraper>[
         AnlanMatchScraper(),
+        JytvMatchScraper(renderer: locator.locate<PageRenderer>()),
       ]),
     );
     locator.registerLazySingleton<StreamProber>(

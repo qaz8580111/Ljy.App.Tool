@@ -124,12 +124,14 @@ Future<void> _handle(HttpRequest request, HttpClient client) async {
       return;
     }
     final String referer = request.uri.queryParameters['referer'] ?? '';
+    final String ua = request.uri.queryParameters['ua'] ?? '';
     final _FetchResult direct = await _fetchDirect(
       client,
       target,
       referer: referer,
       range: request.headers.value('range') ?? '',
       accept: request.headers.value('accept') ?? '',
+      userAgent: ua,
     );
     _FetchResult result = direct;
     final bool needChrome =
@@ -140,10 +142,11 @@ Future<void> _handle(HttpRequest request, HttpClient client) async {
         direct.status == 503;
     if (needChrome) {
       // 部分站点对 Dart HttpClient 做 TLS/指纹级拦截，回退到本机无头浏览器渲染。
-      String? rendered = _cacheGet(_chromeHtmlCache, target.toString());
+      final String cacheKey = ua.isEmpty ? target.toString() : '$target|$ua';
+      String? rendered = _cacheGet(_chromeHtmlCache, cacheKey);
       if (rendered == null) {
-        rendered = await _fetchViaChrome(target);
-        if (rendered != null) _cachePut(_chromeHtmlCache, target.toString(), rendered);
+        rendered = await _fetchViaChrome(target, userAgent: ua);
+        if (rendered != null) _cachePut(_chromeHtmlCache, cacheKey, rendered);
       }
       if (rendered != null) {
         result = _FetchResult.html(rendered);
@@ -216,11 +219,15 @@ Future<_FetchResult> _fetchDirect(
   required String referer,
   required String range,
   required String accept,
+  String userAgent = '',
 }) async {
   try {
     final HttpClientRequest upstream = await client.getUrl(target);
     upstream.followRedirects = true;
     upstream.maxRedirects = 5;
+    if (userAgent.isNotEmpty) {
+      upstream.headers.set(HttpHeaders.userAgentHeader, userAgent);
+    }
     if (referer.isNotEmpty) upstream.headers.set('Referer', referer);
     if (range.isNotEmpty) upstream.headers.set('Range', range);
     if (accept.isNotEmpty) upstream.headers.set('Accept', accept);
@@ -309,7 +316,7 @@ void _cleanupProfile(Directory profile) {
 }
 
 /// 无头浏览器渲染页面后输出 DOM；用于 TLS 被拦截或必须靠 JS 渲染的站点。
-Future<String?> _fetchViaChrome(Uri target) async {
+Future<String?> _fetchViaChrome(Uri target, {String userAgent = ''}) async {
   final String? chrome = _chromeExecutable();
   if (chrome == null) return null;
   final Directory profile = Directory.systemTemp.createTempSync(
@@ -325,6 +332,7 @@ Future<String?> _fetchViaChrome(Uri target) async {
       '--mute-audio',
       '--hide-scrollbars',
       '--window-size=430,932',
+      if (userAgent.isNotEmpty) '--user-agent=$userAgent',
       '--user-data-dir=${profile.path}',
       '--virtual-time-budget=6000',
       '--dump-dom',

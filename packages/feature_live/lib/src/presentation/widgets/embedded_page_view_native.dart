@@ -6,9 +6,16 @@ import 'package:webview_flutter/webview_flutter.dart';
 /// 仅在全部直连线路失效/异常时由播放页使用；顶部保留 App 自己的返回按钮，
 /// 第三方页面无法接管导航，用户随时可以返回。
 class EmbeddedPageView extends StatefulWidget {
-  const EmbeddedPageView({super.key, required this.url});
+  const EmbeddedPageView({
+    super.key,
+    required this.url,
+    this.userAgent,
+  });
 
   final String url;
+
+  /// 部分站点对移动 UA 会跳转到不可达的移动站，需按线路指定的 UA 打开。
+  final String? userAgent;
 
   @override
   State<EmbeddedPageView> createState() => _EmbeddedPageViewState();
@@ -20,9 +27,14 @@ class _EmbeddedPageViewState extends State<EmbeddedPageView> {
   @override
   void initState() {
     super.initState();
+    final String userAgent = widget.userAgent?.trim() ?? '';
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(const Color(0xFF000000))
+      ..setBackgroundColor(const Color(0xFF000000));
+    if (userAgent.isNotEmpty) {
+      _controller.setUserAgent(userAgent);
+    }
+    _controller
       ..setNavigationDelegate(
         NavigationDelegate(
           // 只允许 http/https，拦截自定义 scheme 与外部 App 唤起。
