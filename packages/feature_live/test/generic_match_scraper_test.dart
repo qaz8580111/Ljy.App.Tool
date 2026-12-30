@@ -1,6 +1,7 @@
 import 'package:feature_live/src/data/scraper/generic_match_scraper.dart';
 import 'package:feature_live/src/domain/entities/live_match.dart';
 import 'package:feature_live/src/domain/entities/live_stream.dart';
+import 'package:feature_live/src/domain/services/page_renderer.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -398,5 +399,83 @@ void main() {
       expect(streams[0].url, contains('/adv/signals.html?trace=trace-a&pos=signal0&param=2-1-3931897'));
       expect(streams[1].label, '线路2');
     });
+
+    const String gyfLiveItem1Html = '''
+<html><body>
+  <div class="live-list">
+    <div class="live-item1">
+      <div class="live-time">12-30 09:00</div>
+      <a class="live-match one-line" href="/lanqiu/NBA/">NBA</a>
+      <div class="one-line live-team live-team-h">达拉斯独行侠</div>
+      <div class="one-line live-team live-team-a">迈阿密热火</div>
+      <a class="live-see" href="/lanqiuzhibo/123978.html"><span>直播中</span></a>
+    </div>
+  </div>
+</body></html>
+''';
+
+    test('解析 guangyuanfurnace 新版 live-item1 卡片', () {
+      final List<LiveMatch> matches = GenericMatchScraper.parseMatches(
+        gyfLiveItem1Html,
+        Uri.parse('http://guangyuanfurnace.com/lanqiu/NBA/'),
+      );
+      expect(matches, hasLength(1));
+      expect(matches.single.title, '达拉斯独行侠 VS 迈阿密热火');
+      expect(matches.single.detailUrl, 'http://guangyuanfurnace.com/lanqiuzhibo/123978.html');
+      expect(matches.single.startTimeText, '12-30 09:00');
+    });
+
+    test('直连被重置时用 WebView 渲染兜底（jytv01 移动端）', () async {
+      final MockClient client = MockClient((http.Request request) async {
+        throw http.ClientException('Connection reset by peer', request.url);
+      });
+      final _FakePageRenderer renderer = _FakePageRenderer(jytvListHtml);
+      final GenericMatchScraper scraper = GenericMatchScraper(
+        clientFactory: () => client,
+        renderer: renderer,
+      );
+      final List<LiveMatch> matches = await scraper.fetchMatches(
+        Uri.parse('https://jytv01.com/classify/live?type=-1'),
+      );
+      expect(matches, hasLength(1));
+      expect(matches.single.title, 'NBA 鹈鹕-猛龙');
+      expect(renderer.calls, hasLength(1));
+      expect(renderer.calls.single.host, 'jytv01.com');
+    });
+
+    test('渲染兜底也失败时仍抛出原始请求错误', () async {
+      final MockClient client = MockClient((http.Request request) async {
+        return http.Response('not found', 404);
+      });
+      final GenericMatchScraper scraper = GenericMatchScraper(
+        clientFactory: () => client,
+        renderer: _FakePageRenderer(null),
+      );
+      await expectLater(
+        scraper.fetchMatches(
+          Uri.parse('https://jytv01.com/classify/live?type=-1'),
+        ),
+        throwsA(predicate((Object error) => error.toString().contains('404'))),
+      );
+    });
   });
+}
+
+class _FakePageRenderer implements PageRenderer {
+  _FakePageRenderer(this.html);
+
+  final String? html;
+  final List<Uri> calls = <Uri>[];
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  Future<String?> renderHtml(
+    Uri uri, {
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
+    calls.add(uri);
+    return html;
+  }
 }

@@ -4,9 +4,11 @@ import 'package:business_api/business_api.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'data/network/sys_dic_live_source_repository.dart';
+import 'data/renderer/webview_page_renderer.dart';
 import 'data/repositories/live_stream_repository_impl.dart';
 import 'data/resolver/proxy_page_media_resolver.dart';
 import 'data/scraper/adapter_registry.dart';
+import 'data/scraper/anlan_match_scraper.dart';
 import 'data/scraper/generic_match_scraper.dart';
 import 'data/scraper/stream_prober.dart';
 import 'data/session/live_session_store.dart';
@@ -18,6 +20,7 @@ import 'domain/repositories/live_source_options_repository.dart';
 import 'domain/repositories/live_stream_repository.dart';
 import 'domain/services/match_scraper.dart';
 import 'domain/services/page_media_resolver.dart';
+import 'domain/services/page_renderer.dart';
 import 'domain/services/stream_sniffer.dart';
 import 'presentation/live_home_page.dart';
 import 'presentation/live_sniffer_page.dart';
@@ -104,11 +107,18 @@ class LiveModule extends AppModule {
 
   @override
   Future<void> registerServices(ServiceLocator locator) async {
+    locator.registerLazySingleton<PageRenderer>(
+      (ServiceLocator locator) => const WebViewPageRenderer(),
+    );
     locator.registerLazySingleton<MatchScraper>(
-      (ServiceLocator locator) => GenericMatchScraper(),
+      (ServiceLocator locator) => GenericMatchScraper(
+        renderer: locator.locate<PageRenderer>(),
+      ),
     );
     locator.registerLazySingleton<AdapterRegistry>(
-      (ServiceLocator locator) => AdapterRegistry(const <MatchScraper>[]),
+      (ServiceLocator locator) => AdapterRegistry(<MatchScraper>[
+        AnlanMatchScraper(),
+      ]),
     );
     locator.registerLazySingleton<StreamProber>(
       (ServiceLocator locator) => StreamProber(),

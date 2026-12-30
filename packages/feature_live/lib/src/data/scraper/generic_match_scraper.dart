@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import '../../domain/entities/live_match.dart';
 import '../../domain/entities/live_stream.dart';
 import '../../domain/services/match_scraper.dart';
+import '../../domain/services/page_renderer.dart';
 import '../../utils/live_error.dart';
 import '../../utils/stream_url_utils.dart';
 import '../network/live_fetcher.dart';
@@ -21,11 +22,13 @@ class GenericMatchScraper implements MatchScraper {
   GenericMatchScraper({
     this._clientFactory,
     LiveFetcher? fetcher,
+    this._renderer,
     this.timeout = const Duration(seconds: 12),
   }) : _injectedFetcher = fetcher;
 
   final http.Client Function()? _clientFactory;
   final LiveFetcher? _injectedFetcher;
+  final PageRenderer? _renderer;
   final Duration timeout;
 
   late final LiveFetcher _http =
@@ -55,7 +58,29 @@ class GenericMatchScraper implements MatchScraper {
 
   @override
   Future<List<LiveMatch>> fetchMatches(Uri siteUri) async {
-    final String html = await _getText(siteUri);
+    String? html;
+    LiveException? failure;
+    try {
+      html = await _getText(siteUri);
+    } on LiveException catch (error) {
+      failure = error;
+    }
+    if (html != null) {
+      final List<LiveMatch> matches = _matchesFromHtml(html, siteUri);
+      if (matches.isNotEmpty) return matches;
+    }
+    // 直连被站点拦截（如 jytv01 移动端重置非浏览器连接）或列表由前端 JS 渲染时，
+    // 原生端改用隐藏 WebView 渲染后再解析。
+    final String? rendered = await _renderHtml(siteUri);
+    if (rendered != null && rendered.isNotEmpty) {
+      final List<LiveMatch> matches = _matchesFromHtml(rendered, siteUri);
+      if (matches.isNotEmpty) return matches;
+    }
+    if (failure != null) throw failure;
+    return const <LiveMatch>[];
+  }
+
+  List<LiveMatch> _matchesFromHtml(String html, Uri siteUri) {
     final List<LiveMatch> matches = parseMatches(html, siteUri);
     if (matches.isNotEmpty) return matches;
     // 直接粘贴某场次详情页：页面带媒体地址、内嵌页或 JRS 线路容器时，视为单场次。
@@ -86,7 +111,33 @@ class GenericMatchScraper implements MatchScraper {
   Future<List<LiveStream>> fetchStreams(LiveMatch match) async {
     final Uri? detailUri = Uri.tryParse(match.detailUrl);
     if (detailUri == null) return const <LiveStream>[];
-    final String html = await _getText(detailUri);
+    String? html;
+    LiveException? failure;
+    try {
+      html = await _getText(detailUri);
+    } on LiveException catch (error) {
+      failure = error;
+    }
+    if (html != null) {
+      final List<LiveStream> streams = await _streamsFromPage(html, detailUri);
+      if (streams.isNotEmpty) return streams;
+    }
+    final String? rendered = await _renderHtml(detailUri);
+    if (rendered != null && rendered.isNotEmpty) {
+      final List<LiveStream> streams = await _streamsFromPage(
+        rendered,
+        detailUri,
+      );
+      if (streams.isNotEmpty) return streams;
+    }
+    if (failure != null) throw failure;
+    return const <LiveStream>[];
+  }
+
+  Future<List<LiveStream>> _streamsFromPage(
+    String html,
+    Uri detailUri,
+  ) async {
     final List<LiveStream> streams = _streamsFromHtml(
       html,
       detailUri,
@@ -118,6 +169,19 @@ class GenericMatchScraper implements MatchScraper {
       }
     }
     return fromFrames;
+  }
+
+  Future<String?> _renderHtml(Uri uri) async {
+    final PageRenderer? renderer = _renderer;
+    if (renderer == null || !renderer.isSupported) return null;
+    try {
+      return await renderer.renderHtml(
+        uri,
+        timeout: timeout + const Duration(seconds: 8),
+      );
+    } on Object {
+      return null;
+    }
   }
 
   /// 从列表页 HTML 中提取场次：多策略叠加并按详情地址去重。
@@ -306,14 +370,15 @@ class GenericMatchScraper implements MatchScraper {
     return result;
   }
 
-  /// 策略二之二：主客队卡片（如 guangyuanfurnace 的 `.live-item` / `.live-item-hot`）。
+  /// 策略二之二：主客队卡片（如 guangyuanfurnace 的 `.live-item1` / `.live-item-hot` / `.live-item`）。
   static List<LiveMatch> _parseTeamCardMatches(
     dom.Document document,
     Uri siteUri,
   ) {
     final List<LiveMatch> result = <LiveMatch>[];
-    for (final dom.Element block
-        in document.querySelectorAll('.live-item-hot, .live-item')) {
+    for (final dom.Element block in document.querySelectorAll(
+      '.live-item1, .live-item-hot, .live-item',
+    )) {
       final dom.Element? link = block.querySelector('a.live-see[href]');
       if (link == null) continue;
       final String? url = resolveStreamUrl(
