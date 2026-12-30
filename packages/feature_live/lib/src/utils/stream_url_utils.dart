@@ -5,6 +5,26 @@ const String kLiveUserAgent =
     'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) '
     'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
 
+/// 桌面端 UA：部分第三方播放页对移动 UA 只展示聊天室，需桌面 UA 才下发比赛播放器。
+const String kLiveDesktopUserAgent =
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+/// 站点是否需要桌面 UA：jytv01 移动 UA 会被重定向到不可达的 m 站，
+/// hxrvy 对移动 UA 只渲染聊天室，不下发播放器 iframe。
+bool needsDesktopUserAgent(String host) {
+  final String lower = host.toLowerCase();
+  return _matchesDomain(lower, 'jytv01.com') ||
+      _matchesDomain(lower, 'hxrvy.com');
+}
+
+bool _matchesDomain(String host, String domain) =>
+    host == domain || host.endsWith('.$domain');
+
+/// 返回站点应使用的 UA；无需特殊 UA 时返回 null，由调用方沿用默认移动 UA。
+String? preferredUserAgentForHost(String host) =>
+    needsDesktopUserAgent(host) ? kLiveDesktopUserAgent : null;
+
 /// 匹配 http(s) 媒体地址；同时兼容 JSON / JS 中被转义的 `https:\/\/...`。
 final RegExp _mediaPattern = RegExp(
   r'''https?:(?:\\?/){2}[^\s"'<>]+?\.(?:m3u8|flv|mp4)(?:\?[^\s"'<>]*)?''',
@@ -61,6 +81,18 @@ String? resolveStreamUrl(String raw, {String? base}) {
   }
   if (uri.scheme != 'http' && uri.scheme != 'https') return null;
   return uri.toString();
+}
+
+/// 从内嵌播放器地址的 query 参数中提取直连媒体（如 url=https%3A%2F%2F...m3u8）。
+String? extractEmbeddedMediaUrl(String url) {
+  final Uri? uri = Uri.tryParse(url);
+  if (uri == null) return null;
+  for (final String value in uri.queryParameters.values) {
+    final String? resolved = resolveStreamUrl(value);
+    if (resolved == null) continue;
+    if (detectStreamKind(resolved) != LiveStreamKind.unknown) return resolved;
+  }
+  return null;
 }
 
 /// 根据地址后缀判断直播源类型。

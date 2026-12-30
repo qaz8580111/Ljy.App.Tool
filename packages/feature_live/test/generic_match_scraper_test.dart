@@ -2,6 +2,7 @@ import 'package:feature_live/src/data/scraper/generic_match_scraper.dart';
 import 'package:feature_live/src/domain/entities/live_match.dart';
 import 'package:feature_live/src/domain/entities/live_stream.dart';
 import 'package:feature_live/src/domain/services/page_renderer.dart';
+import 'package:feature_live/src/utils/stream_url_utils.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -211,8 +212,9 @@ void main() {
       final MockClient client = MockClient((http.Request request) async {
         if (request.url.host == 'play.example.com') {
           expect(request.url.path, contains('/videoProduct/do/id/'));
+          final bool first = request.url.path.contains('/99_');
           return _htmlResponse(
-            "<script>let redirectUrl = 'ef45.rpudw.example/#/player?id=3931900';</script>",
+            "<script>let redirectUrl = 'ef45.rpudw.example/#/player?id=${first ? '3931900' : '3931901'}';</script>",
           );
         }
         return _htmlResponse(jrsDetailHtml);
@@ -232,6 +234,54 @@ void main() {
       expect(streams[0].label, 'jrs直播');
       expect(streams[0].url, 'https://ef45.rpudw.example/#/player?id=3931900');
       expect(streams[1].label, '绿色直播');
+    });
+
+    test('JRS 多条线路解析到同一播放页时去重', () async {
+      final MockClient client = MockClient((http.Request request) async {
+        if (request.url.host == 'play.example.com') {
+          return _htmlResponse(
+            "<script>let redirectUrl = 'ef45.rpudw.example/#/player?id=3931900';</script>",
+          );
+        }
+        return _htmlResponse(jrsDetailHtml);
+      });
+      final GenericMatchScraper scraper = GenericMatchScraper(
+        clientFactory: () => client,
+      );
+      final List<LiveStream> streams = await scraper.fetchStreams(
+        const LiveMatch(
+          id: 'jrs1',
+          title: '猛龙 VS 鹈鹕',
+          detailUrl: 'https://wulou.example.com/lanqiu/b3931900.html',
+        ),
+      );
+      expect(streams, hasLength(1));
+      expect(streams.single.label, 'jrs直播');
+    });
+
+    test('JRS 跳转到劲球直播 hxrvy 时携带桌面 UA（移动 UA 只展示聊天室）', () async {
+      final MockClient client = MockClient((http.Request request) async {
+        if (request.url.host == 'play.example.com') {
+          return _htmlResponse(
+            "<script>let redirectUrl = 'ef45.hxrvy.com/#/player?id=3931900&matchType=2';</script>",
+          );
+        }
+        return _htmlResponse(jrsDetailHtml);
+      });
+      final GenericMatchScraper scraper = GenericMatchScraper(
+        clientFactory: () => client,
+      );
+      final List<LiveStream> streams = await scraper.fetchStreams(
+        const LiveMatch(
+          id: 'jrs3',
+          title: '猛龙 VS 鹈鹕',
+          detailUrl: 'https://wulou-live-migu.com/lanqiu/b3931900.html',
+        ),
+      );
+      expect(streams, hasLength(1));
+      expect(streams[0].kind, LiveStreamKind.page);
+      expect(streams[0].url, contains('hxrvy.com'));
+      expect(streams[0].headers['User-Agent'], kLiveDesktopUserAgent);
     });
 
     test('JRS 线路接口直接返回 JSON 媒体地址时识别为直链', () async {
@@ -257,7 +307,7 @@ void main() {
           detailUrl: 'https://wulou.example.com/lanqiu/b3931900.html',
         ),
       );
-      expect(streams, hasLength(2));
+      expect(streams, hasLength(1));
       expect(streams[0].kind, LiveStreamKind.hls);
       expect(streams[0].url, 'https://cdn.example.com/jrs/live.m3u8');
     });
@@ -354,6 +404,31 @@ void main() {
       expect(streams[1].label, '咪咕体育');
     });
 
+    test('guangyuanfurnace 播放页为第三方首页跳转壳时标记为纯网页兜底', () async {
+      final MockClient client = MockClient((http.Request request) async {
+        if (request.url.path.startsWith('/play/')) {
+          return _htmlResponse(
+            "<html><script>window.location.href = 'https://crq1.czbtg5qd.com/';</script></html>",
+          );
+        }
+        return _htmlResponse(gyfDetailHtml);
+      });
+      final GenericMatchScraper scraper = GenericMatchScraper(
+        clientFactory: () => client,
+      );
+      final List<LiveStream> streams = await scraper.fetchStreams(
+        const LiveMatch(
+          id: 'gyf1',
+          title: '猛龙 VS 鹈鹕',
+          detailUrl: 'http://guangyuanfurnace.com/lanqiuzhibo/123886.html',
+        ),
+      );
+      expect(streams, hasLength(1));
+      expect(streams.single.url, 'https://crq1.czbtg5qd.com/');
+      expect(streams.single.origin, 'page');
+      expect(streams.single.label, '高清直播');
+    });
+
     test('解析 jytv01 的 a.live-item 卡片与连字符对阵标题', () {
       final List<LiveMatch> matches = GenericMatchScraper.parseMatches(
         jytvListHtml,
@@ -427,6 +502,7 @@ void main() {
 
     test('直连被重置时用 WebView 渲染兜底（jytv01 移动端）', () async {
       final MockClient client = MockClient((http.Request request) async {
+        expect(request.headers['User-Agent'], kLiveDesktopUserAgent);
         throw http.ClientException('Connection reset by peer', request.url);
       });
       final _FakePageRenderer renderer = _FakePageRenderer(jytvListHtml);
@@ -441,6 +517,7 @@ void main() {
       expect(matches.single.title, 'NBA 鹈鹕-猛龙');
       expect(renderer.calls, hasLength(1));
       expect(renderer.calls.single.host, 'jytv01.com');
+      expect(renderer.userAgents.single, kLiveDesktopUserAgent);
     });
 
     test('渲染兜底也失败时仍抛出原始请求错误', () async {
@@ -466,6 +543,7 @@ class _FakePageRenderer implements PageRenderer {
 
   final String? html;
   final List<Uri> calls = <Uri>[];
+  final List<String?> userAgents = <String?>[];
 
   @override
   bool get isSupported => true;
@@ -474,8 +552,10 @@ class _FakePageRenderer implements PageRenderer {
   Future<String?> renderHtml(
     Uri uri, {
     Duration timeout = const Duration(seconds: 15),
+    String? userAgent,
   }) async {
     calls.add(uri);
+    userAgents.add(userAgent);
     return html;
   }
 }

@@ -117,6 +117,8 @@ void main() {
                   'name': '龙星',
                   'url':
                       'https://3cf60a13-zbpull3.sdhuahang.net/live/439204153394388845.flv',
+                  'standardStream':
+                      'https://3cf60a13-zbpull3.sdhuahang.net/live/439204153394388845_sd.flv',
                 },
               ],
             },
@@ -134,10 +136,14 @@ void main() {
               'https://jzbbsgmf.021anlan.com/prod-api/match/detail?mid=3931910&type=2',
         ),
       );
-      expect(streams, hasLength(1));
-      expect(streams.single.kind, LiveStreamKind.flv);
-      expect(streams.single.label, '龙星');
-      expect(streams.single.referer, 'https://jzbbsgmf.021anlan.com/');
+      expect(streams, hasLength(3));
+      expect(streams[0].kind, LiveStreamKind.flv);
+      expect(streams[0].label, '龙星');
+      expect(streams[0].referer, 'https://jzbbsgmf.021anlan.com/');
+      expect(streams[1].kind, LiveStreamKind.flv);
+      expect(streams[1].label, '龙星·标清');
+      expect(streams.last.kind, LiveStreamKind.page);
+      expect(streams.last.origin, 'page');
     });
 
     test('没有可用直连线路时返回站点首页作为网页兜底', () async {

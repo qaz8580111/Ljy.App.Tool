@@ -125,11 +125,15 @@ class FakeSniffer implements StreamSniffer {
   StreamSniffSession createSession(
     Uri pageUri, {
     Duration timeout = const Duration(seconds: 20),
+    String? userAgent,
   }) {
     createCalls++;
     lastPageUri = pageUri;
+    lastUserAgent = userAgent;
     return builder?.call(pageUri) ?? session;
   }
+
+  String? lastUserAgent;
 }
 
 class FakeSniffSession implements StreamSniffSession {

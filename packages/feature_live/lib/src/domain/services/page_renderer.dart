@@ -8,8 +8,10 @@ abstract interface class PageRenderer {
   bool get isSupported;
 
   /// 加载 [uri] 并等待页面渲染完成，返回渲染后的 HTML；失败返回 null。
+  /// [userAgent] 为空时使用默认移动端 UA，部分站点需传桌面 UA 才能拿到完整页面。
   Future<String?> renderHtml(
     Uri uri, {
     Duration timeout = const Duration(seconds: 15),
+    String? userAgent,
   });
 }

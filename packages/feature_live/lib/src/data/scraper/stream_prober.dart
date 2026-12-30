@@ -1,11 +1,10 @@
-import 'dart:async';
-
 import 'package:http/http.dart' as http;
 
 import '../../domain/entities/live_stream.dart';
 import '../network/live_fetcher.dart';
 
-/// 线路探活：并发发 Range 请求，3 秒内返回 2xx/3xx 视为可用。
+/// 线路探活：并发发 Range 请求，3 秒内拿到 2xx/3xx 响应头视为可用。
+/// 只读响应头即断开，避免 FLV 等长连接直播流等完整响应体而误判失效。
 class StreamProber {
   StreamProber({
     LiveFetcher? fetcher,
@@ -29,13 +28,13 @@ class StreamProber {
     final Uri? uri = Uri.tryParse(stream.url);
     if (uri == null) return false;
     try {
-      final http.Response response = await _http.get(
+      final int statusCode = await _http.probeStatus(
         uri,
         headers: <String, String>{...stream.headers, 'Range': 'bytes=0-1'},
         referer: stream.referer,
         timeout: timeout,
       );
-      return response.statusCode >= 200 && response.statusCode < 400;
+      return statusCode >= 200 && statusCode < 400;
     } on Object {
       return false;
     }

@@ -287,7 +287,7 @@ Future<void> _killProcessTree(Process process) async {
         '${process.pid}',
         '/T',
         '/F',
-      ]);
+      ]).timeout(const Duration(seconds: 5));
     } else {
       process.kill(ProcessSignal.sigkill);
     }
@@ -374,9 +374,9 @@ Future<void> _handleResolve(HttpRequest request, HttpResponse response) async {
   }
   Future<Map<String, Object?>>? pending = _resolveInflight[key];
   if (pending == null) {
-    pending = _resolveMediaWithChrome(target).whenComplete(
-      () => _resolveInflight.remove(key),
-    );
+    pending = _resolveMediaWithChrome(target).whenComplete(() {
+      _resolveInflight.remove(key);
+    });
     _resolveInflight[key] = pending;
   }
   final Map<String, Object?> result = await pending;
@@ -530,12 +530,13 @@ Future<Map<String, Object?>> _resolveMediaWithChrome(Uri target) async {
       'error': '解析失败：$error',
     };
   } finally {
+    if (process != null) await _killProcessTree(process);
+    // 取消监听后再 close，握手响应无人处理可能一直挂起，必须加超时兜底。
     try {
-      await socket?.close();
+      await socket?.close().timeout(const Duration(seconds: 2));
     } on Object {
       // 忽略关闭异常。
     }
-    if (process != null) await _killProcessTree(process);
     _cleanupProfile(profile);
   }
 }

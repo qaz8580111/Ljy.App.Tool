@@ -8,6 +8,7 @@ abstract interface class StreamSniffer {
   StreamSniffSession createSession(
     Uri pageUri, {
     Duration timeout = const Duration(seconds: 20),
+    String? userAgent,
   });
 }
 

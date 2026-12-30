@@ -147,37 +147,43 @@ class AnlanMatchScraper implements MatchScraper {
       if (rawList is! List) continue;
       for (final Object? raw in rawList) {
         if (raw is! Map) continue;
-        final String? url = resolveStreamUrl(
-          raw['url']?.toString() ?? '',
-          base: referer,
-        );
-        if (url == null) continue;
-        final LiveStreamKind kind = detectStreamKind(url);
-        if (kind == LiveStreamKind.unknown) continue;
-        if (!seen.add(dedupeKey(url))) continue;
         final String name = raw['name']?.toString().trim() ?? '';
-        result.add(
-          LiveStream(
-            url: url,
-            kind: kind,
-            label: name,
-            quality: detectQuality(url, context: name),
-            referer: referer,
-            origin: 'adapter',
+        final List<(String, String)> candidates = <(String, String)>[
+          (raw['url']?.toString() ?? '', name),
+          (
+            raw['standardStream']?.toString() ?? '',
+            name.isEmpty ? '标清' : '$name·标清',
           ),
-        );
+        ];
+        for (final (String rawUrl, String label) in candidates) {
+          final String? url = resolveStreamUrl(rawUrl, base: referer);
+          if (url == null) continue;
+          final LiveStreamKind kind = detectStreamKind(url);
+          if (kind == LiveStreamKind.unknown) continue;
+          if (!seen.add(dedupeKey(url))) continue;
+          result.add(
+            LiveStream(
+              url: url,
+              kind: kind,
+              label: label,
+              quality: detectQuality(url, context: label),
+              referer: referer,
+              origin: 'adapter',
+            ),
+          );
+        }
       }
     }
-    if (result.isNotEmpty) return result;
-    // 没有可用直连线路时给出站点首页作为网页兜底，而不是把 JSON 接口地址交给播放页。
-    return <LiveStream>[
+    // 直连线路之外始终保留站点首页作为网页兜底：直连全部失效时由播放页切到内嵌网页。
+    result.add(
       LiveStream(
         url: referer,
         kind: LiveStreamKind.page,
         label: '网页兜底',
         origin: 'page',
       ),
-    ];
+    );
+    return result;
   }
 
   static String _statusText(Object? code, Object? name) {

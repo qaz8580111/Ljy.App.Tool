@@ -230,13 +230,15 @@ class _LiveSourcesPageState extends State<LiveSourcesPage> {
     if (streams.isEmpty) {
       final bool hasError = _controller.error != null;
       final List<LiveStream> fallback = _controller.fallbackStreams;
-      if (fallback.isNotEmpty && !_controller.sniffing) {
+      if (fallback.isNotEmpty) {
         return <Widget>[
-          const Padding(
-            padding: EdgeInsets.only(bottom: 8),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
             child: Text(
-              '未解析到直连媒体，可使用网页兜底播放（直连线路恢复后会自动优先直连）',
-              style: TextStyle(fontSize: 12, color: LiveColors.textSub),
+              _controller.sniffing
+                  ? '正在探测直连线路，也可先使用网页兜底播放'
+                  : '未解析到直连媒体，可使用网页兜底播放（直连线路恢复后会自动优先直连）',
+              style: const TextStyle(fontSize: 12, color: LiveColors.textSub),
             ),
           ),
           ...fallback.map(

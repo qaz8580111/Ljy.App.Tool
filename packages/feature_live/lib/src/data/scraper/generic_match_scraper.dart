@@ -51,6 +51,9 @@ class GenericMatchScraper implements MatchScraper {
   static final RegExp _redirectUrlPattern = RegExp(
     r'''redirectUrl\s*=\s*['"]([^'"]+)['"]''',
   );
+  static final RegExp _jsRedirectPattern = RegExp(
+    r'''(?:(?:window\.)?location(?:\.href)?\s*=\s*|location\.(?:replace|assign)\(\s*)['"]([^'"]+)['"]''',
+  );
 
   @override
   bool supports(Uri siteUri) =>
@@ -149,7 +152,10 @@ class GenericMatchScraper implements MatchScraper {
     final List<LiveStream> jrs = await _parseJrsStreams(document, detailUri);
     if (jrs.isNotEmpty) return jrs;
     // 详情页直接给出播放页链接（如 guangyuanfurnace：/play/123886_1.html）。
-    final List<LiveStream> playPages = _parsePlayPageLinks(document, detailUri);
+    final List<LiveStream> playPages = await _parsePlayPageLinks(
+      document,
+      detailUri,
+    );
     if (playPages.isNotEmpty) return playPages;
     // 导航站 JS 中的 ADVS.signal 线路（如 8d6.net）：生成 /adv/signals.html 播放页。
     final List<LiveStream> advs = _parseAdvsSignals(html, detailUri);
@@ -178,6 +184,7 @@ class GenericMatchScraper implements MatchScraper {
       return await renderer.renderHtml(
         uri,
         timeout: timeout + const Duration(seconds: 8),
+        userAgent: preferredUserAgentForHost(uri.host),
       );
     } on Object {
       return null;
@@ -457,31 +464,96 @@ class GenericMatchScraper implements MatchScraper {
   }
 
   /// 详情页中的站内播放页链接（如 `/play/123886_1.html`）。
-  static List<LiveStream> _parsePlayPageLinks(
+  ///
+  /// 解析每个播放页：页面直接给出媒体地址时转为直连；若是跳转到第三方首页的壳页
+  /// （如 guangyuanfurnace → crq1/qsq1 首页），标记为纯网页兜底（origin=page），
+  /// 避免对没有播放器的首页做长时间 WebView 嗅探。
+  Future<List<LiveStream>> _parsePlayPageLinks(
     dom.Document document,
     Uri detailUri,
-  ) {
+  ) async {
     final RegExp playHref = RegExp(r'/play/[^/?#]+\.html(?:[?#]|$)');
     final Set<String> seen = <String>{};
-    final List<LiveStream> result = <LiveStream>[];
+    final List<LiveStream> raw = <LiveStream>[];
     for (final dom.Element anchor in document.querySelectorAll('a[href]')) {
       final String href = anchor.attributes['href']?.trim() ?? '';
       if (!playHref.hasMatch(href)) continue;
       final String? url = resolveStreamUrl(href, base: detailUri.toString());
       if (url == null || !seen.add(dedupeKey(url))) continue;
       final String label = _cleanText(anchor.text);
-      result.add(
+      raw.add(
         LiveStream(
           url: url,
           kind: LiveStreamKind.page,
-          label: label.isEmpty ? '线路 ${result.length + 1}' : label,
+          label: label.isEmpty ? '线路 ${raw.length + 1}' : label,
           referer: detailUri.toString(),
           origin: 'adapter',
         ),
       );
-      if (result.length >= 8) break;
+      if (raw.length >= 8) break;
+    }
+    if (raw.isEmpty) return raw;
+    final List<LiveStream> resolved = await Future.wait(
+      raw.map(_resolvePlayPage),
+    );
+    final Set<String> seenResolved = <String>{};
+    final List<LiveStream> result = <LiveStream>[];
+    for (final LiveStream line in resolved) {
+      if (seenResolved.add(line.url)) result.add(line);
     }
     return result;
+  }
+
+  Future<LiveStream> _resolvePlayPage(LiveStream line) async {
+    try {
+      final Uri uri = Uri.parse(line.url);
+      final String html = await _http.getText(
+        uri,
+        headers: _headersFor(uri),
+        timeout: const Duration(seconds: 4),
+      );
+      final List<String> media = extractMediaUrls(html, base: line.url);
+      if (media.isNotEmpty) {
+        final String url = media.first;
+        return LiveStream(
+          url: url,
+          kind: detectStreamKind(url),
+          label: line.label,
+          referer: line.url,
+          origin: 'adapter',
+        );
+      }
+      final String? target =
+          _redirectUrlPattern.firstMatch(html)?.group(1) ??
+          _jsRedirectPattern.firstMatch(html)?.group(1);
+      if (target != null && target.trim().isNotEmpty) {
+        final String? resolved = resolveStreamUrl(
+          target.trim(),
+          base: line.url,
+        );
+        if (resolved != null) {
+          final Uri targetUri = Uri.parse(resolved);
+          final bool genericHome =
+              (targetUri.path.isEmpty || targetUri.path == '/') &&
+              targetUri.query.isEmpty &&
+              targetUri.fragment.isEmpty;
+          return LiveStream(
+            url: resolved,
+            kind: line.kind,
+            label: line.label,
+            quality: line.quality,
+            referer: line.url,
+            origin: genericHome ? 'page' : 'adapter',
+            headers: genericHome
+                ? const <String, String>{}
+                : _headersFor(targetUri),
+          );
+        }
+      }
+    } on Object {
+      // 播放页解析失败时保留原始链接，交给后续嗅探或网页兜底。
+    }
+    return line;
   }
 
   /// 导航站详情页 JS 里的 `ADVS.signal` 线路数组（如 8d6.net）。
@@ -637,8 +709,9 @@ class GenericMatchScraper implements MatchScraper {
       );
     }
     final List<LiveStream> resolved = <LiveStream>[];
+    final Set<String> seenUrls = <String>{};
     for (final LiveStream? item in await Future.wait(tasks)) {
-      if (item != null) resolved.add(item);
+      if (item != null && seenUrls.add(item.url)) resolved.add(item);
     }
     return resolved;
   }
@@ -703,18 +776,42 @@ class GenericMatchScraper implements MatchScraper {
       }
       final String? resolved = resolveStreamUrl(raw);
       if (resolved == null) return null;
-      final LiveStreamKind kind = detectStreamKind(resolved);
+      final LiveStreamKind detected = detectStreamKind(resolved);
+      final LiveStreamKind kind = detected == LiveStreamKind.unknown
+          ? LiveStreamKind.page
+          : detected;
+      final String host = Uri.tryParse(resolved)?.host ?? '';
+      final String? userAgent = preferredUserAgentForHost(host);
       return LiveStream(
         url: resolved,
-        kind: kind == LiveStreamKind.unknown ? LiveStreamKind.page : kind,
+        kind: kind,
         label: label,
         referer: seedUrl,
         origin: 'adapter',
+        headers: kind == LiveStreamKind.page && userAgent != null
+            ? <String, String>{'User-Agent': userAgent}
+            : const <String, String>{},
       );
     } on Object {
       // 单条线路解析失败不影响其余线路。
       return null;
     }
+  }
+
+  static Map<String, String> _headersFor(Uri uri) {
+    final String? userAgent = preferredUserAgentForHost(uri.host);
+    if (userAgent == null) return const <String, String>{};
+    // 补全浏览器导航请求头，避免站点按 UA 之外的特征把桌面请求重定向回不可达的移动站。
+    return <String, String>{
+      'User-Agent': userAgent,
+      'Accept':
+          'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'zh-CN,zh;q=0.9',
+      'Sec-Fetch-Mode': 'navigate',
+      'Sec-Fetch-Site': 'none',
+      'Sec-Fetch-Dest': 'document',
+      'Upgrade-Insecure-Requests': '1',
+    };
   }
 
   /// HTML 解析器会把属性名转成小写，这里做大小写无关读取。
@@ -814,7 +911,11 @@ class GenericMatchScraper implements MatchScraper {
 
   Future<String> _getText(Uri uri) async {
     try {
-      return await _http.getText(uri, timeout: _http.pageTimeout(timeout));
+      return await _http.getText(
+        uri,
+        headers: _headersFor(uri),
+        timeout: _http.pageTimeout(timeout),
+      );
     } on LiveException {
       rethrow;
     } on Object catch (error) {

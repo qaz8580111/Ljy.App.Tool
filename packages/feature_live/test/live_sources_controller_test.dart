@@ -2,6 +2,7 @@ import 'package:feature_live/src/domain/entities/live_match.dart';
 import 'package:feature_live/src/domain/entities/live_stream.dart';
 import 'package:feature_live/src/presentation/live_sources_controller.dart';
 import 'package:feature_live/src/utils/live_error.dart';
+import 'package:feature_live/src/utils/stream_url_utils.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'helpers/fakes.dart';
@@ -133,6 +134,46 @@ void main() {
     controller.dispose();
   });
 
+  test('网页型线路携带的 User-Agent 会传给嗅探器', () async {
+    final FakeStreamRepository repository = FakeStreamRepository()
+      ..staticStreams = <LiveStream>[
+        const LiveStream(
+          url: 'https://player.hxrvy.com/#/player?id=1',
+          kind: LiveStreamKind.page,
+          label: 'jrs直播',
+          headers: <String, String>{'User-Agent': kLiveDesktopUserAgent},
+        ),
+      ];
+    final FakeSniffSession deep = FakeSniffSession();
+    final FakeSniffer sniffer = FakeSniffer(
+      builder: (Uri uri) =>
+          uri.host == 'player.hxrvy.com' ? deep : FakeSniffSession(),
+    );
+    final LiveSourcesController controller = LiveSourcesController(
+      match: _match,
+      repository: repository,
+      siteRepository: FakeSiteRepository(),
+      sniffer: sniffer,
+      resolver: FakePageMediaResolver(),
+    );
+
+    final Future<void> pending = controller.start();
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+    expect(sniffer.lastUserAgent, kLiveDesktopUserAgent);
+
+    deep.emit(
+      const LiveStream(
+        url: 'https://bf.example.cn/live/5040780.m3u8?txSecret=abc',
+        kind: LiveStreamKind.hls,
+        label: '线路 1',
+      ),
+    );
+    deep.finish();
+    await pending;
+    expect(controller.streams, hasLength(1));
+    controller.dispose();
+  });
+
   test('选中线路置顶并记忆，可判断上次可用', () async {
     final FakeStreamRepository repository = FakeStreamRepository()
       ..staticStreams = <LiveStream>[
@@ -248,6 +289,39 @@ void main() {
     expect(controller.fallbackStreams, hasLength(1));
     expect(controller.fallbackStreams.single.url, 'https://player.example.com/p2');
     expect(controller.playerStreams, hasLength(1));
+    expect(controller.sniffing, isFalse);
+    controller.dispose();
+  });
+
+  test('接口型详情地址不启动详情嗅探，纯网页兜底不做深度嗅探', () async {
+    final FakeStreamRepository repository = FakeStreamRepository()
+      ..staticStreams = <LiveStream>[
+        _stream('https://cdn.example.com/live.flv'),
+        const LiveStream(
+          url: 'https://site.example.com/',
+          kind: LiveStreamKind.page,
+          label: '网页兜底',
+          origin: 'page',
+        ),
+      ];
+    final FakeSniffer sniffer = FakeSniffer();
+    final LiveSourcesController controller = LiveSourcesController(
+      match: const LiveMatch(
+        id: 'anlan:1',
+        title: 'A VS B',
+        detailUrl:
+            'https://site.example.com/prod-api/match/detail?mid=1&type=2',
+      ),
+      repository: repository,
+      siteRepository: FakeSiteRepository(),
+      sniffer: sniffer,
+      resolver: FakePageMediaResolver(),
+    );
+
+    await controller.start();
+    expect(sniffer.createCalls, 0);
+    expect(controller.streams, hasLength(1));
+    expect(controller.fallbackStreams, hasLength(1));
     expect(controller.sniffing, isFalse);
     controller.dispose();
   });

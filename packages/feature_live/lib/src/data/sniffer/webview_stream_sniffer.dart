@@ -21,8 +21,13 @@ class WebViewStreamSniffer implements StreamSniffer {
   StreamSniffSession createSession(
     Uri pageUri, {
     Duration timeout = const Duration(seconds: 20),
+    String? userAgent,
   }) {
-    return WebViewSniffSession(pageUri: pageUri, timeout: timeout);
+    return WebViewSniffSession(
+      pageUri: pageUri,
+      timeout: timeout,
+      userAgent: userAgent,
+    );
   }
 }
 
@@ -31,6 +36,7 @@ class WebViewSniffSession implements StreamSniffSession {
   WebViewSniffSession({
     required this.pageUri,
     required this.timeout,
+    this.userAgent,
   }) {
     _visited.add(pageUri.toString());
     if (!isSupported) {
@@ -42,6 +48,7 @@ class WebViewSniffSession implements StreamSniffSession {
 
   final Uri pageUri;
   final Duration timeout;
+  final String? userAgent;
 
   final StreamController<LiveStream> _captured =
       StreamController<LiveStream>.broadcast();
@@ -81,7 +88,7 @@ class WebViewSniffSession implements StreamSniffSession {
   WebViewController _createController() {
     final WebViewController controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setUserAgent(kLiveUserAgent)
+      ..setUserAgent(userAgent ?? kLiveUserAgent)
       ..setBackgroundColor(const Color(0x00000000))
       ..addJavaScriptChannel('LjyLiveSniff', onMessageReceived: _onMessage)
       ..setOnJavaScriptAlertDialog(
@@ -139,30 +146,39 @@ class WebViewSniffSession implements StreamSniffSession {
       final String page = decoded['page']?.toString() ?? pageUri.toString();
       if (url.isEmpty) return;
       if (type == 'iframe') {
+        final String? embedded = extractEmbeddedMediaUrl(url);
+        if (embedded != null) {
+          _addMedia(embedded, referer: url);
+          return;
+        }
         if (_iframes.putIfAbsent(url, () => page) == page) {
           _iframeQueue.add(url);
         }
         return;
       }
       if (type != 'media') return;
-      final LiveStreamKind kind = detectStreamKind(url);
-      if (kind == LiveStreamKind.unknown) return;
-      final String key = dedupeKey(url);
-      if (_streams.containsKey(key)) return;
-      final LiveStream stream = LiveStream(
-        url: url,
-        kind: kind,
-        label: '嗅探线路 ${_streams.length + 1}',
-        quality: detectQuality(url),
-        referer: page,
-        origin: 'sniffer',
-      );
-      _streams[key] = stream;
-      if (!_captured.isClosed) _captured.add(stream);
-      _armSettleTimer();
+      _addMedia(url, referer: page);
     } on Object {
       // 忽略非法消息。
     }
+  }
+
+  void _addMedia(String url, {required String referer}) {
+    final LiveStreamKind kind = detectStreamKind(url);
+    if (kind == LiveStreamKind.unknown) return;
+    final String key = dedupeKey(url);
+    if (_streams.containsKey(key)) return;
+    final LiveStream stream = LiveStream(
+      url: url,
+      kind: kind,
+      label: '嗅探线路 ${_streams.length + 1}',
+      quality: detectQuality(url),
+      referer: referer,
+      origin: 'sniffer',
+    );
+    _streams[key] = stream;
+    if (!_captured.isClosed) _captured.add(stream);
+    _armSettleTimer();
   }
 
   /// 已抓到至少一条线路后，2.5 秒没有新线路就提前收敛，减少等待。

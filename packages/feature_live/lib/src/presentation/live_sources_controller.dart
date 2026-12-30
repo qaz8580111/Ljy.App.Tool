@@ -74,8 +74,9 @@ class LiveSourcesController extends ChangeNotifier {
           .where((LiveStream s) => s.playable)
           .toList(growable: false);
       if (direct.isNotEmpty) {
-        streams = direct;
-        notifyListeners();
+        // 与嗅探结果串行合并，避免详情页嗅探先返回时覆盖适配器解析出的直连线路。
+        await _merge(direct);
+        if (_disposed || gen != _generation) return;
       }
     } on Object catch (failure) {
       if (!_disposed && gen == _generation) error = liveErrorText(failure);
@@ -88,6 +89,10 @@ class LiveSourcesController extends ChangeNotifier {
     if (_disposed || gen != _generation) return;
     final List<LiveStream> pages = parsed
         .where((LiveStream s) => !s.playable)
+        .toList(growable: false);
+    // origin == 'page' 是站点首页等纯网页兜底，没有播放器可供嗅探。
+    final List<LiveStream> sniffablePages = pages
+        .where((LiveStream s) => s.origin != 'page')
         .toList(growable: false);
     // 记录网页兜底线路：只在全部直连线路失效/异常时使用。
     if (pages.isNotEmpty) {
@@ -125,10 +130,12 @@ class LiveSourcesController extends ChangeNotifier {
         await _resolvePageStreams(<LiveStream>[page], gen);
         return;
       }
-      if (pages.isNotEmpty) await _resolvePageStreams(pages, gen);
+      if (sniffablePages.isNotEmpty) {
+        await _resolvePageStreams(sniffablePages, gen);
+      }
       return;
     }
-    if (pages.isNotEmpty) await _sniffPageStreams(pages, gen);
+    if (sniffablePages.isNotEmpty) await _sniffPageStreams(sniffablePages, gen);
   }
 
   /// Web 预览：把网页播放页批量解析为直连媒体，命中后增量合并进 [streams]。
@@ -179,11 +186,32 @@ class LiveSourcesController extends ChangeNotifier {
 
   void _startDetailSniffing(int gen) {
     final Uri? uri = Uri.tryParse(_match.detailUrl);
-    if (uri == null) return;
-    _attach(_sniffer.createSession(uri), gen);
+    if (uri == null || _isApiDetail(uri)) return;
+    _attach(
+      _sniffer.createSession(
+        uri,
+        userAgent: preferredUserAgentForHost(uri.host),
+      ),
+      gen,
+    );
   }
 
-  void _attach(StreamSniffSession created, int gen) {
+  /// JSON 接口或直连媒体地址不是可嗅探的播放页，加载到 WebView 只会把 JSON 文本里的
+  /// 地址误当成嗅探线路（如 021anlan 的详情接口）。
+  static bool _isApiDetail(Uri uri) {
+    final String path = uri.path.toLowerCase();
+    return path.contains('/prod-api/') ||
+        path.contains('/api/') ||
+        path.endsWith('.json') ||
+        detectStreamKind(uri.toString()) != LiveStreamKind.unknown;
+  }
+
+  void _attach(
+    StreamSniffSession created,
+    int gen, {
+    bool mergeOnDone = true,
+    String labelPrefix = '',
+  }) {
     session = created;
     if (!created.isSupported) {
       sniffing = false;
@@ -192,18 +220,29 @@ class LiveSourcesController extends ChangeNotifier {
     }
     sniffing = true;
     notifyListeners();
+    LiveStream withPrefix(LiveStream stream) {
+      if (labelPrefix.isEmpty) return stream;
+      return stream.copyWith(
+        label: stream.label.isEmpty
+            ? labelPrefix
+            : '$labelPrefix · ${stream.label}',
+      );
+    }
+
     created.captured.listen((LiveStream stream) {
       if (_disposed || gen != _generation) return;
       _mergeDebounce?.cancel();
       _mergeDebounce = Timer(
         const Duration(milliseconds: 500),
-        () => _merge(<LiveStream>[stream]),
+        () => _merge(<LiveStream>[withPrefix(stream)]),
       );
     });
     created.done.then((List<LiveStream> all) async {
       if (_disposed || gen != _generation) return;
       _mergeDebounce?.cancel();
-      if (all.isNotEmpty) await _merge(all);
+      if (mergeOnDone && all.isNotEmpty) {
+        await _merge(all.map(withPrefix).toList(growable: false));
+      }
       if (_disposed || gen != _generation) return;
       if (session != created) return;
       sniffing = false;
@@ -216,12 +255,26 @@ class LiveSourcesController extends ChangeNotifier {
     });
   }
 
+  /// 网页线路可携带专用 User-Agent（部分播放页对移动 UA 只展示聊天室）。
+  String? _pageUserAgent(LiveStream page) {
+    for (final MapEntry<String, String> entry in page.headers.entries) {
+      if (entry.key.toLowerCase() == 'user-agent') {
+        final String value = entry.value.trim();
+        if (value.isNotEmpty) return value;
+      }
+    }
+    return null;
+  }
+
   /// 网页型线路深度嗅探：逐个加载播放页，捕获真实媒体地址并合并进列表。
   Future<void> _sniffPageStreams(List<LiveStream> pages, int gen) async {
-    final List<LiveStream> queue = pages
-        .where((LiveStream s) => !s.playable)
-        .take(4)
-        .toList(growable: false);
+    final List<LiveStream> queue = <LiveStream>[];
+    final Set<String> seenUrls = <String>{};
+    for (final LiveStream page in pages) {
+      if (page.playable || !seenUrls.add(page.url)) continue;
+      queue.add(page);
+      if (queue.length >= 4) break;
+    }
     if (queue.isEmpty) return;
     // 详情页嗅探对网页型线路没有意义，先停掉。
     await session?.dispose();
@@ -233,18 +286,19 @@ class LiveSourcesController extends ChangeNotifier {
       if (uri == null) continue;
       final StreamSniffSession created = _sniffer.createSession(
         uri,
-        timeout: const Duration(seconds: 12),
+        timeout: const Duration(seconds: 18),
+        userAgent: _pageUserAgent(page),
       );
       if (!created.isSupported) {
         sniffing = false;
         notifyListeners();
         return;
       }
-      _attach(created, gen);
+      final String prefix = page.label.isEmpty ? '网页线路' : page.label;
+      _attach(created, gen, mergeOnDone: false, labelPrefix: prefix);
       final List<LiveStream> captured = await created.done;
       if (_disposed || gen != _generation) return;
       if (captured.isNotEmpty) {
-        final String prefix = page.label.isEmpty ? '网页线路' : page.label;
         final List<LiveStream> labeled = captured
             .map(
               (LiveStream s) => s.copyWith(

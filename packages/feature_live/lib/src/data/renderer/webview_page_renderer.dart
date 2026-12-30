@@ -24,12 +24,13 @@ class WebViewPageRenderer implements PageRenderer {
   Future<String?> renderHtml(
     Uri uri, {
     Duration timeout = const Duration(seconds: 15),
+    String? userAgent,
   }) async {
     if (!isSupported) return null;
     final Completer<void> loaded = Completer<void>();
     final WebViewController controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setUserAgent(kLiveUserAgent)
+      ..setUserAgent(userAgent ?? kLiveUserAgent)
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageFinished: (String url) {
@@ -45,9 +46,9 @@ class WebViewPageRenderer implements PageRenderer {
     try {
       await controller.loadRequest(uri);
       await loaded.future.timeout(timeout);
-      // 等待前端脚本请求接口并完成渲染；采样两次取内容更完整的一份，兼容 SPA 渐进渲染。
+      // 等待前端脚本请求接口并完成渲染；多次采样取内容更完整的一份，兼容 SPA 渐进渲染。
       String best = '';
-      for (int i = 0; i < 2; i++) {
+      for (int i = 0; i < 3; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 1500));
         final String html = await _readHtml(controller);
         if (html.length > best.length) best = html;

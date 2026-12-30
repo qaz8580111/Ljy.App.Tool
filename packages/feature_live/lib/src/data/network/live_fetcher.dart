@@ -105,9 +105,15 @@ class LiveFetcher {
     }
   }
 
-  Future<String> getText(Uri uri, {String? referer, Duration? timeout}) async {
+  Future<String> getText(
+    Uri uri, {
+    Map<String, String> headers = const <String, String>{},
+    String? referer,
+    Duration? timeout,
+  }) async {
     final http.Response response = await get(
       uri,
+      headers: headers,
       referer: referer,
       timeout: timeout,
     );
@@ -116,6 +122,48 @@ class LiveFetcher {
     }
     // 聚合站编码不统一，优先按 UTF-8 解码并容忍个别非法字节。
     return utf8.decode(response.bodyBytes, allowMalformed: true);
+  }
+
+  /// 仅探测响应状态码：拿到响应头即返回并主动断开连接，
+  /// 避免直播流（如 FLV）持续输出导致等待完整响应体而超时误判。
+  Future<int> probeStatus(
+    Uri uri, {
+    Map<String, String> headers = const <String, String>{},
+    String? referer,
+    Duration? timeout,
+  }) async {
+    final Duration limit = timeout ?? this.timeout;
+    final Map<String, String> merged = <String, String>{
+      'User-Agent': kLiveUserAgent,
+      'Accept': '*/*',
+      ...headers,
+      if (referer != null && referer.isNotEmpty) 'Referer': referer,
+    };
+    final Uri target = _useProxy ? _proxyUri(uri, referer) : uri;
+    final http.Client client = _clientFactory();
+    try {
+      final http.Request request = http.Request('GET', target)
+        ..followRedirects = true
+        ..headers.addAll(_useProxy ? const <String, String>{} : merged);
+      final http.StreamedResponse response = await client
+          .send(request)
+          .timeout(limit);
+      unawaited(
+        response.stream.listen(null).cancel().catchError((Object _) {}),
+      );
+      if (_useProxy && response.statusCode == 502) {
+        throw LiveException('本地代理无法访问目标站点（${uri.host}）');
+      }
+      return response.statusCode;
+    } on LiveException {
+      rethrow;
+    } on TimeoutException {
+      throw const LiveException('请求超时，请检查网络后重试');
+    } on Object catch (error) {
+      throw LiveException(liveErrorText(error));
+    } finally {
+      client.close();
+    }
   }
 
   Uri _proxyUri(Uri uri, String? referer) {

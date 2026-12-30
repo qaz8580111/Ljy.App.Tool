@@ -54,6 +54,19 @@ void main() {
       expect(detectStreamKind('https://a.com/x/replay.mp4'), LiveStreamKind.mp4);
       expect(detectStreamKind('https://a.com/x/page'), LiveStreamKind.unknown);
     });
+
+    test('从内嵌播放器地址的 query 参数解码出直连媒体', () {
+      expect(
+        extractEmbeddedMediaUrl(
+          'https://bf1pc.jinqbfq.com/index.php?url=https%3A%2F%2Fbf.example.cn%2Flive%2F5040780.m3u8%3FtxSecret%3Dabc%26txTime%3D123&cover=x',
+        ),
+        'https://bf.example.cn/live/5040780.m3u8?txSecret=abc&txTime=123',
+      );
+      expect(
+        extractEmbeddedMediaUrl('https://player.example.com/index.php?id=1'),
+        isNull,
+      );
+    });
   });
 
   group('其他工具', () {
