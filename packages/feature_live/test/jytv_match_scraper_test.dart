@@ -35,9 +35,15 @@ void main() {
   group('JytvMatchScraper', () {
     test('只匹配 jytv01.com 及其子域', () {
       final JytvMatchScraper scraper = JytvMatchScraper();
-      expect(scraper.supports(Uri.parse('https://jytv01.com/classify/live?type=-1')), isTrue);
+      expect(
+        scraper.supports(Uri.parse('https://jytv01.com/classify/live?type=-1')),
+        isTrue,
+      );
       expect(scraper.supports(Uri.parse('https://m.jytv01.com/')), isTrue);
-      expect(scraper.supports(Uri.parse('https://jzbbsgmf.021anlan.com/')), isFalse);
+      expect(
+        scraper.supports(Uri.parse('https://jzbbsgmf.021anlan.com/')),
+        isFalse,
+      );
     });
 
     test('列表走 JSON 接口（桌面 UA + GET），解析场次并按 anchorid 去重', () async {
@@ -56,14 +62,12 @@ void main() {
               _room(
                 anchorId: 63694043,
                 title: '泰联杯 大城府 - 拉查武里',
-                pullUrl:
-                    'https://bf.sysd19.com/live/63694043_1798616355.flv',
+                pullUrl: 'https://bf.sysd19.com/live/63694043_1798616355.flv',
               ),
               _room(
                 anchorId: 63694043,
                 title: '泰联杯 大城府 - 拉查武里',
-                pullUrl:
-                    'https://bf.sysd19.com/live/63694043_1798616355.flv',
+                pullUrl: 'https://bf.sysd19.com/live/63694043_1798616355.flv',
               ),
               _room(
                 anchorId: 63624517,
@@ -90,7 +94,7 @@ void main() {
       expect(matches[1].title, 'CCTV-5体育频道');
     });
 
-    test('线路解析返回直连 flv 与网页兜底（桌面 UA）', () async {
+    test('线路解析优先把 flv 换成同路径 m3u8（HLS 原生直连）并附带网页兜底', () async {
       final MockClient client = MockClient((http.Request request) async {
         expect(request.url.path, '/webapi/home/get_all');
         return _jsonResponse(<String, Object>{
@@ -100,8 +104,7 @@ void main() {
               _room(
                 anchorId: 63694043,
                 title: '泰联杯 大城府 - 拉查武里',
-                pullUrl:
-                    'https://bf.sysd19.com/live/63694043_1798616355.flv',
+                pullUrl: 'https://bf.sysd19.com/live/63694043_1798616355.flv',
               ),
             ],
           },
@@ -118,10 +121,10 @@ void main() {
         ),
       );
       expect(streams, hasLength(2));
-      expect(streams[0].kind, LiveStreamKind.flv);
+      expect(streams[0].kind, LiveStreamKind.hls);
       expect(
         streams[0].url,
-        'https://bf.sysd19.com/live/63694043_1798616355.flv',
+        'https://bf.sysd19.com/live/63694043_1798616355.m3u8',
       );
       expect(streams[0].label, '泰联杯 大城府 - 拉查武里');
       expect(streams[0].referer, 'https://jytv01.com/');

@@ -21,6 +21,9 @@ import '../network/live_fetcher.dart';
 /// 真实数据来自同源 JSON 接口，GET 即可访问（Web 预览经本地代理同样兼容）：
 /// - 列表：`/webapi/home/get_all?size=100&page=1`，返回 `data.list`；
 ///   每项含 `anchorid`、`title`、`pull_url`（直连 flv）、`category_title`、`start_time`。
+/// 站点 CDN 同一路流同时提供 FLV 与 HLS：把 `pull_url` 的 `.flv` 换成 `.m3u8`
+/// 即为标准 HLS 直播列表（3 秒分片、H.264 + AAC），iOS 上可由 AVPlayer 原生直连播放，
+/// 无需本机 FLV 重封装，因此优先返回 HLS 线路；仅无法推导 HLS 时保留原始 FLV。
 /// 接口不可用时回退隐藏 WebView 渲染列表页；线路始终附带详情页作为网页兜底（桌面 UA 打开）。
 class JytvMatchScraper implements MatchScraper {
   JytvMatchScraper({
@@ -111,12 +114,17 @@ class JytvMatchScraper implements MatchScraper {
             : detectStreamKind(url);
         if (url != null && kind != LiveStreamKind.unknown) {
           final String title = room['title']?.toString().trim() ?? '';
+          final String label = title.isEmpty ? '直播线路' : title;
+          // 同一路流在站点 CDN 上同时提供 FLV 与 HLS：优先用 HLS 原生直连，
+          // 推导不出 HLS 时才退回 FLV（需要本机重封装）。
+          final String? hlsUrl = _hlsVariantOf(url);
+          final String playUrl = hlsUrl ?? url;
           result.add(
             LiveStream(
-              url: url,
-              kind: kind,
-              label: title.isEmpty ? '直播线路' : title,
-              quality: detectQuality(url, context: title),
+              url: playUrl,
+              kind: hlsUrl == null ? kind : LiveStreamKind.hls,
+              label: label,
+              quality: detectQuality(playUrl, context: title),
               referer: '$_origin/',
               origin: 'adapter',
               headers: _desktopHeaders,
@@ -177,9 +185,7 @@ class JytvMatchScraper implements MatchScraper {
           title: title.isEmpty ? '直播 $anchorId' : title,
           detailUrl: '$_origin/live?id=$anchorId',
           league: room['category_title']?.toString().trim() ?? '',
-          startTimeText: extractTimeText(
-            room['start_time']?.toString() ?? '',
-          ),
+          startTimeText: extractTimeText(room['start_time']?.toString() ?? ''),
           origin: siteUri.host,
         ),
       );
@@ -235,6 +241,16 @@ class JytvMatchScraper implements MatchScraper {
       // 列表接口异常时仍返回详情页网页兜底。
     }
     return null;
+  }
+
+  /// 同一路流在站点 CDN 上同时提供 FLV 与 HLS：`xxx.flv` 对应 `xxx.m3u8`。
+  static String? _hlsVariantOf(String url) {
+    final Uri? uri = Uri.tryParse(url);
+    if (uri == null) return null;
+    final String path = uri.path;
+    if (!path.toLowerCase().endsWith('.flv')) return null;
+    final String hlsPath = '${path.substring(0, path.length - 4)}.m3u8';
+    return uri.replace(path: hlsPath).toString();
   }
 
   static String? _directLiveId(Uri siteUri) {
