@@ -22,7 +22,7 @@ class HlsSegment {
 ///
 /// 这样 iOS 系统 AVPlayer 就能直接播放原本只支持 FLV 的线路。
 class FlvHlsRemuxer {
-  FlvHlsRemuxer({this.segmentDurationMs = 2000, this.maxSegments = 10});
+  FlvHlsRemuxer({this.segmentDurationMs = 2000, this.maxSegments = 30});
 
   final int segmentDurationMs;
   final int maxSegments;
@@ -39,6 +39,8 @@ class FlvHlsRemuxer {
   int _baseDtsMs = 0;
   int _segmentStartMs = 0;
   int _nextSequence = 0;
+  int _targetDurationSeconds = 0;
+  int? _firstAudioMs;
 
   List<HlsSegment> get segments => List<HlsSegment>.unmodifiable(_segments);
 
@@ -47,16 +49,21 @@ class FlvHlsRemuxer {
   /// 当前播放列表文本（供 AVPlayer 轮询）。
   String playlist() {
     if (_segments.isEmpty) return '';
-    // 分片按关键帧对齐，实际时长可能略超 2 秒，TARGETDURATION 取窗口内最大值。
+    // 分片按关键帧对齐，实际时长可能略超 2 秒；TARGETDURATION 只增不减，
+    // 避免直播过程中目标时长变化导致 AVPlayer 重新加载播放列表。
     int maxDurationMs = segmentDurationMs;
     for (final HlsSegment segment in _segments) {
       final int ms = (segment.durationSeconds * 1000).round();
       if (ms > maxDurationMs) maxDurationMs = ms;
     }
+    final int neededSeconds = (maxDurationMs / 1000).ceil();
+    if (neededSeconds > _targetDurationSeconds) {
+      _targetDurationSeconds = neededSeconds;
+    }
     final StringBuffer buffer = StringBuffer()
       ..writeln('#EXTM3U')
       ..writeln('#EXT-X-VERSION:3')
-      ..writeln('#EXT-X-TARGETDURATION:${(maxDurationMs / 1000).ceil()}')
+      ..writeln('#EXT-X-TARGETDURATION:$_targetDurationSeconds')
       ..writeln('#EXT-X-MEDIA-SEQUENCE:${_segments.first.sequence}')
       ..writeln('#EXT-X-INDEPENDENT-SEGMENTS');
     for (final HlsSegment segment in _segments) {
@@ -123,7 +130,12 @@ class FlvHlsRemuxer {
     if (annexB.isEmpty) return;
     if (!_started) {
       _started = true;
-      _baseDtsMs = tag.timestampMs;
+      // 以音频首帧与视频首关键帧中更早者为基准，避免音频帧时间戳为负被钳成 0
+      // 造成多个音频帧 PTS 重复，进而让 AVPlayer 卡在缓冲。
+      final int? firstAudioMs = _firstAudioMs;
+      _baseDtsMs = firstAudioMs != null && firstAudioMs < tag.timestampMs
+          ? firstAudioMs
+          : tag.timestampMs;
       _segmentStartMs = tag.timestampMs;
     } else if (keyframe &&
         tag.timestampMs - _segmentStartMs >= segmentDurationMs) {
@@ -152,7 +164,12 @@ class FlvHlsRemuxer {
       }
       return;
     }
-    if (!_started || packetType != 1) return;
+    if (!_started) {
+      // 记录首个音频帧时间戳，供视频首关键帧对齐基准使用。
+      _firstAudioMs ??= tag.timestampMs;
+      return;
+    }
+    if (packetType != 1) return;
     final AacConfig? config = _aac;
     if (config == null) return;
     final Uint8List raw = Uint8List.sublistView(payload, 2);

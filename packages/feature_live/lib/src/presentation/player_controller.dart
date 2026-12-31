@@ -31,12 +31,14 @@ class PlayerController extends ChangeNotifier {
   PlaybackSnapshot snapshot = const PlaybackSnapshot();
   int currentIndex = 0;
   String? notice;
+
+  /// 最近一次直连线路失败的原因（用于网页兜底时展示诊断信息）。
+  String? lastFailure;
   int _attempt = 0;
   bool _opening = false;
   bool _disposed = false;
 
-  LiveStream? get current =>
-      currentIndex >= 0 && currentIndex < _streams.length
+  LiveStream? get current => currentIndex >= 0 && currentIndex < _streams.length
       ? _streams[currentIndex]
       : null;
 
@@ -97,25 +99,43 @@ class PlayerController extends ChangeNotifier {
           phase: PlaybackPhase.playing,
           aspectRatio: 16 / 9,
         );
-        notice = auto ? '直连线路不可用，已切换为网页兜底播放' : '正在使用网页兜底播放';
+        final String? reason = lastFailure;
+        notice = auto
+            ? (reason == null
+                  ? '直连线路不可用，已切换为网页兜底播放'
+                  : '直连不可用（$reason），已切换为网页兜底播放')
+            : '正在使用网页兜底播放';
         notifyListeners();
         return;
       }
-      // FLV 需要先经本机中继重封装成 HLS / Web 端拉流缓冲，首帧耗时更长。
+      // FLV 需要先经本机中继重封装成 HLS / Web 端拉流缓冲，首帧耗时更长；
+      // 大 GOP 流（如 8 秒一个关键帧）需要等待 2 个分片才能起播。
       final Duration openTimeout = stream.kind == LiveStreamKind.flv
-          ? const Duration(seconds: 20)
+          ? const Duration(seconds: 30)
           : const Duration(seconds: 8);
       await _engine.open(stream, timeout: openTimeout);
       if (_disposed) return;
       await _siteRepository.rememberGoodStream(_matchKey, stream.url);
-    } on Object {
+    } on Object catch (failure) {
       if (_disposed) return;
       _opening = false;
+      lastFailure = _failureText(failure);
       await _switchNext(auto: true);
       return;
     } finally {
       _opening = false;
     }
+  }
+
+  static String _failureText(Object failure) {
+    if (failure is StateError) {
+      final String message = failure.message.trim();
+      if (message.isNotEmpty) return message;
+    }
+    if (failure is TimeoutException) return '线路加载超时';
+    final String text = failure.toString().trim();
+    if (text.isEmpty) return '线路加载失败';
+    return text.length > 100 ? text.substring(0, 100) : text;
   }
 
   Future<void> _switchNext({required bool auto}) async {
@@ -126,9 +146,7 @@ class PlayerController extends ChangeNotifier {
       return;
     }
     final bool hasFallback = _streams.any((LiveStream s) => !s.playable);
-    notice = hasFallback
-        ? '全部线路及网页兜底均无法播放，请更换站点或手动捕获'
-        : '全部线路均无法播放，请更换站点或手动捕获';
+    notice = hasFallback ? '全部线路及网页兜底均无法播放，请更换站点或手动捕获' : '全部线路均无法播放，请更换站点或手动捕获';
     notifyListeners();
   }
 
@@ -138,6 +156,10 @@ class PlayerController extends ChangeNotifier {
     notifyListeners();
     // 播放过程中出错：自动切下一条；打开阶段的错误由 _open 的 catch 处理。
     if (next.isError && !_opening) {
+      final String? error = next.error;
+      if (error != null && error.trim().isNotEmpty) {
+        lastFailure = error.trim();
+      }
       unawaited(_switchNext(auto: true));
     }
   }

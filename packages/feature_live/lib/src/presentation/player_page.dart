@@ -125,7 +125,8 @@ class _PlayerPageState extends State<PlayerPage> {
     await _controller.toggleMute();
   }
 
-  Future<void> _toggleFullscreen() async {    final bool next = !_fullscreen;
+  Future<void> _toggleFullscreen() async {
+    final bool next = !_fullscreen;
     setState(() => _fullscreen = next);
     if (next) {
       await SystemChrome.setPreferredOrientations(<DeviceOrientation>[
@@ -268,9 +269,40 @@ class _PlayerPageState extends State<PlayerPage> {
               ),
             if (!embedded && snapshot.isBusy)
               const Center(
-                child: CupertinoActivityIndicator(radius: 16, color: Colors.white),
+                child: CupertinoActivityIndicator(
+                  radius: 16,
+                  color: Colors.white,
+                ),
               ),
             if (!embedded && snapshot.isError) _buildError(snapshot, stream),
+            if (embedded && _controller.lastFailure != null)
+              Positioned(
+                left: 12,
+                right: 12,
+                bottom: 64,
+                child: IgnorePointer(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.62),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '直连失败原因：${_controller.lastFailure}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 11,
+                        height: 1.3,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             if (_controlsVisible) ..._buildChrome(snapshot, stream),
           ],
         ),

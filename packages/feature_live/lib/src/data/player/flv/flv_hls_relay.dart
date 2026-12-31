@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -12,14 +13,22 @@ import 'flv_hls_remuxer.dart';
 class FlvHlsRelay {
   FlvHlsRelay._(this._server, this._client, this._remuxer);
 
+  /// AVPlayer 起播至少需要多个分片，初始只有 1 个分片时容易一直缓冲。
+  static const int _minReadySegments = 2;
+
   final HttpServer _server;
   final HttpClient _client;
   final FlvHlsRemuxer _remuxer;
+  final StreamController<String> _errors = StreamController<String>.broadcast();
   StreamSubscription<List<int>>? _subscription;
   bool _stopped = false;
+  bool _errorReported = false;
 
   /// 播放列表地址：`http://127.0.0.1:<port>/index.m3u8`。
   String get playlistUrl => 'http://127.0.0.1:${_server.port}/index.m3u8';
+
+  /// 起播后拉流中断/解码失败等错误，供播放内核及时切源或回退网页兜底。
+  Stream<String> get errors => _errors.stream;
 
   /// 启动中继并等待首个分片就绪；超时或编码不支持时抛出异常。
   static Future<FlvHlsRelay> start(
@@ -51,7 +60,7 @@ class FlvHlsRelay {
     while (!_stopped) {
       final String? failure = _remuxer.error;
       if (failure != null) throw StateError(failure);
-      if (_remuxer.hasMedia) return;
+      if (_remuxer.segments.length >= _minReadySegments) return;
       if (DateTime.now().isAfter(deadline)) {
         throw TimeoutException('FLV 流加载超时');
       }
@@ -88,7 +97,7 @@ class FlvHlsRelay {
         onError: (Object _) => _fail('FLV 直播流连接中断'),
         onDone: () {
           _remuxer.flush();
-          if (!_remuxer.hasMedia) _fail('FLV 直播流已结束');
+          _fail(_remuxer.hasMedia ? 'FLV 直播流已结束' : 'FLV 直播流已结束，未获取到画面');
         },
         cancelOnError: true,
       );
@@ -98,8 +107,10 @@ class FlvHlsRelay {
   }
 
   void _fail(String message) {
-    if (_stopped) return;
-    _remuxer.markFailed(message);
+    if (_stopped || _errorReported) return;
+    _errorReported = true;
+    if (_remuxer.error == null) _remuxer.markFailed(message);
+    if (!_errors.isClosed) _errors.add(_remuxer.error ?? message);
   }
 
   Future<void> _serve() async {
@@ -117,10 +128,12 @@ class FlvHlsRelay {
     try {
       final String path = request.uri.path;
       if (path == '/index.m3u8') {
+        final List<int> playlistBytes = utf8.encode(_remuxer.playlist());
         response.headers
           ..set('content-type', 'application/vnd.apple.mpegurl')
-          ..set('cache-control', 'no-store');
-        response.write(_remuxer.playlist());
+          ..set('cache-control', 'no-store')
+          ..set('content-length', '${playlistBytes.length}');
+        if (request.method != 'HEAD') response.add(playlistBytes);
         await response.close();
         return;
       }
@@ -144,6 +157,11 @@ class FlvHlsRelay {
         ..set('content-type', 'video/mp2t')
         ..set('accept-ranges', 'bytes')
         ..set('cache-control', 'no-store');
+      if (request.method == 'HEAD') {
+        response.headers.set('content-length', '${bytes.length}');
+        await response.close();
+        return;
+      }
       final String range = request.headers.value('range') ?? '';
       final List<int>? slice = _parseRange(range, bytes.length);
       if (slice != null) {
@@ -173,9 +191,8 @@ class FlvHlsRelay {
   /// 解析 `Range: bytes=start-end`；只支持单段范围。
   static List<int>? _parseRange(String header, int total) {
     if (total <= 0) return null;
-    final RegExpMatch? match = RegExp(
-      r'^bytes=(\d*)-(\d*)$',
-    ).firstMatch(header.trim());
+    final RegExpMatch? match = RegExp(r'^bytes=(\d*)-(\d*)$')
+        .firstMatch(header.trim());
     if (match == null) return null;
     final String rawStart = match.group(1)!;
     final String rawEnd = match.group(2)!;
@@ -213,5 +230,6 @@ class FlvHlsRelay {
     } on Object {
       // 忽略关闭异常。
     }
+    if (!_errors.isClosed) await _errors.close();
   }
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:video_player/video_player.dart';
 
@@ -16,6 +17,7 @@ import 'flv/flv_hls_relay.dart';
 class VideoPlayerPlaybackEngine implements StreamPlaybackEngine {
   VideoPlayerController? _controller;
   FlvHlsRelay? _relay;
+  StreamSubscription<String>? _relayErrors;
   final StreamController<PlaybackSnapshot> _snapshots =
       StreamController<PlaybackSnapshot>.broadcast();
   PlaybackSnapshot _snapshot = const PlaybackSnapshot();
@@ -64,6 +66,11 @@ class VideoPlayerPlaybackEngine implements StreamPlaybackEngine {
           return;
         }
         _relay = relay;
+        _relayErrors?.cancel();
+        _relayErrors = relay.errors.listen((String message) {
+          if (_disposed || _relay != relay || _controller == null) return;
+          _emit(PlaybackSnapshot(phase: PlaybackPhase.error, error: message));
+        });
         playUrl = relay.playlistUrl;
         headers = const <String, String>{};
       } on Object catch (failure) {
@@ -135,6 +142,8 @@ class VideoPlayerPlaybackEngine implements StreamPlaybackEngine {
 
   Future<void> _releaseResources() async {
     _stopWatchdog();
+    _relayErrors?.cancel();
+    _relayErrors = null;
     final FlvHlsRelay? relay = _relay;
     _relay = null;
     if (relay != null) {
@@ -153,7 +162,13 @@ class VideoPlayerPlaybackEngine implements StreamPlaybackEngine {
       if (message.trim().isNotEmpty) return message.trim();
     }
     if (failure is TimeoutException) return '线路加载超时，请换一条线路';
-    return '线路加载失败';
+    if (failure is PlatformException) {
+      final String message = (failure.message ?? '').trim();
+      if (message.isNotEmpty) return message;
+    }
+    final String text = failure.toString().trim();
+    if (text.isEmpty) return '线路加载失败';
+    return text.length > 120 ? text.substring(0, 120) : text;
   }
 
   Future<void> _releaseController() async {
@@ -201,9 +216,9 @@ class VideoPlayerPlaybackEngine implements StreamPlaybackEngine {
       if (_stalledTicks >= _stalledTickLimit) {
         _stopWatchdog();
         _emit(
-          const PlaybackSnapshot(
+          PlaybackSnapshot(
             phase: PlaybackPhase.error,
-            error: '线路长时间无画面，已自动切换',
+            error: '线路长时间无画面（已缓冲 ${value.position.inSeconds}s），已自动切换',
           ),
         );
       }
