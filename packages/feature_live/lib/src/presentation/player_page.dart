@@ -84,12 +84,14 @@ class _PlayerPageState extends State<PlayerPage> {
     final PlaybackSnapshot snapshot = _controller.snapshot;
     if (snapshot.phase != _lastPhase) {
       _lastPhase = snapshot.phase;
-      if (snapshot.isError) {
-        _hideTimer?.cancel();
-        _controlsVisible = true;
-      } else if (snapshot.isPlaying) {
+      if (snapshot.isPlaying) {
         // 网页兜底由内嵌页面接管手势，控制条常显，保证返回与切换线路始终可点。
         if (current == null || current.playable) _scheduleHide();
+      } else {
+        // 开播、缓冲、暂停、结束、出错时都让控制条可见，
+        // 避免画面停住后控件已隐藏、用户看到黑屏且无法操作。
+        _hideTimer?.cancel();
+        _controlsVisible = true;
       }
     }
     setState(() {});

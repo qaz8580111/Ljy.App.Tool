@@ -23,12 +23,20 @@ class VideoPlayerPlaybackEngine implements StreamPlaybackEngine {
   PlaybackSnapshot _snapshot = const PlaybackSnapshot();
   bool _disposed = false;
 
-  /// 缓冲/播放卡死看门狗：初始化成功但长时间无画面时主动报错，交给上层自动切源或兜底。
+  /// 缓冲卡死看门狗：连续缓冲超过阈值时主动报错，交给上层自动切源或兜底。
+  ///
+  /// 注意：不能依赖 `value.position` 判断直播流是否卡死。直播 HLS 的 `duration`
+  /// 为 0 或不定长（iOS 上甚至被换算成极小值），`video_player` 在每次轮询时会把
+  /// `position` 钳制到 `duration`，导致直播流的 `position` 永远不推进，用它会
+  /// 在 15 秒后把正常播放的线路误判为卡死并切走。这里改为只看 [VideoPlayerValue.isBuffering]：
+  /// AVPlayer 自身通过 `playbackLikelyToKeepUp` 上报缓冲状态，持续缓冲才是真卡死。
   static const Duration _watchdogInterval = Duration(seconds: 3);
   static const int _stalledTickLimit = 5;
   Timer? _watchdog;
-  Duration _lastWatchedPosition = Duration.zero;
   int _stalledTicks = 0;
+
+  /// 小于该阈值的时长视为直播的无效时长（iOS 直播流常为 0 / 负值 / 1ms 回绕值）。
+  static const Duration _minMeaningfulDuration = Duration(seconds: 1);
 
   @override
   PlaybackSnapshot get snapshot => _snapshot;
@@ -191,7 +199,6 @@ class VideoPlayerPlaybackEngine implements StreamPlaybackEngine {
 
   void _startWatchdog(VideoPlayerController controller) {
     _stopWatchdog();
-    _lastWatchedPosition = controller.value.position;
     _stalledTicks = 0;
     _watchdog = Timer.periodic(_watchdogInterval, (Timer timer) {
       if (_disposed || _controller != controller) {
@@ -200,15 +207,8 @@ class VideoPlayerPlaybackEngine implements StreamPlaybackEngine {
       }
       final VideoPlayerValue value = controller.value;
       if (!value.isInitialized || value.hasError) return;
-      if (!value.isPlaying && !value.isBuffering) {
-        // 用户暂停或播放结束不视为卡死。
-        _stalledTicks = 0;
-        _lastWatchedPosition = value.position;
-        return;
-      }
-      if (value.position >
-          _lastWatchedPosition + const Duration(milliseconds: 200)) {
-        _lastWatchedPosition = value.position;
+      // 非缓冲（含用户暂停、播放结束、正常播放）不视为卡死。
+      if (!value.isBuffering) {
         _stalledTicks = 0;
         return;
       }
@@ -216,9 +216,9 @@ class VideoPlayerPlaybackEngine implements StreamPlaybackEngine {
       if (_stalledTicks >= _stalledTickLimit) {
         _stopWatchdog();
         _emit(
-          PlaybackSnapshot(
+          const PlaybackSnapshot(
             phase: PlaybackPhase.error,
-            error: '线路长时间无画面（已缓冲 ${value.position.inSeconds}s），已自动切换',
+            error: '线路长时间缓冲无画面，已自动切换',
           ),
         );
       }
@@ -232,6 +232,11 @@ class VideoPlayerPlaybackEngine implements StreamPlaybackEngine {
   }
 
   PlaybackSnapshot _map(VideoPlayerValue value) {
+    // 直播流的 duration 不可信（0 / 负值 / iOS 回绕的极小值），且 video_player 会把
+    // position 钳制到 duration，这里统一归一为“时长 0、进度 0”，避免误判为 ended。
+    final bool hasTimeline = value.duration >= _minMeaningfulDuration;
+    final Duration duration = hasTimeline ? value.duration : Duration.zero;
+    final Duration position = hasTimeline ? value.position : Duration.zero;
     final PlaybackPhase phase;
     String? error;
     if (value.hasError) {
@@ -243,8 +248,7 @@ class VideoPlayerPlaybackEngine implements StreamPlaybackEngine {
       phase = PlaybackPhase.buffering;
     } else if (value.isPlaying) {
       phase = PlaybackPhase.playing;
-    } else if (value.duration > Duration.zero &&
-        value.position >= value.duration) {
+    } else if (hasTimeline && position >= duration) {
       phase = PlaybackPhase.ended;
     } else {
       phase = PlaybackPhase.paused;
@@ -252,8 +256,8 @@ class VideoPlayerPlaybackEngine implements StreamPlaybackEngine {
     final double ratio = value.aspectRatio > 0 ? value.aspectRatio : 16 / 9;
     return PlaybackSnapshot(
       phase: phase,
-      position: value.position,
-      duration: value.duration,
+      position: position,
+      duration: duration,
       aspectRatio: ratio,
       volume: value.volume,
       error: error,
