@@ -10,6 +10,7 @@ import 'package:feature_mortgage/feature_mortgage.dart';
 import 'package:feature_oil/feature_oil.dart';
 import 'package:feature_reader/feature_reader.dart';
 import 'package:feature_soft_exam/feature_soft_exam.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'app.dart';
@@ -24,6 +25,10 @@ import 'services/recent_apps_service.dart';
 /// 模块以独立全屏页面 push 打开，宿主只保留首页一个常驻页面。
 Future<void> bootstrap() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 宿主全局默认锁定竖屏：除播放页全屏这类明确声明横屏的场景外，任何页面都不应横屏。
+  await SystemChrome.setPreferredOrientations(<DeviceOrientation>[
+    DeviceOrientation.portraitUp,
+  ]);
 
   final ServiceLocator locator = ServiceLocator.instance;
   locator.registerSingleton<AppLogger>(const ConsoleAppLogger());
@@ -53,8 +58,9 @@ Future<void> bootstrap() async {
   await runtime.preload();
 
   final RecentAppsService recent = await RecentAppsService.create(
-    availableIds:
-        runtime.modules.map((AppModule module) => module.manifest.id).toSet(),
+    availableIds: runtime.modules
+        .map((AppModule module) => module.manifest.id)
+        .toSet(),
   );
   locator.registerSingleton<RecentAppsService>(recent);
 

@@ -39,6 +39,15 @@ class _PlayerPageState extends State<PlayerPage> {
   String? _lastStreamUrl;
   PlaybackPhase? _lastPhase;
 
+  /// 非全屏只允许竖屏；进入全屏时才临时切到横屏，退出全屏/退出页面立刻恢复竖屏。
+  static const List<DeviceOrientation> _portraitOnly = <DeviceOrientation>[
+    DeviceOrientation.portraitUp,
+  ];
+  static const List<DeviceOrientation> _landscapeOnly = <DeviceOrientation>[
+    DeviceOrientation.landscapeLeft,
+    DeviceOrientation.landscapeRight,
+  ];
+
   @override
   void initState() {
     super.initState();
@@ -129,24 +138,23 @@ class _PlayerPageState extends State<PlayerPage> {
 
   Future<void> _toggleFullscreen() async {
     final bool next = !_fullscreen;
-    setState(() => _fullscreen = next);
+    setState(() {
+      _fullscreen = next;
+      _controlsVisible = true;
+    });
+    _scheduleHide();
     if (next) {
-      await SystemChrome.setPreferredOrientations(<DeviceOrientation>[
-        DeviceOrientation.landscapeLeft,
-        DeviceOrientation.landscapeRight,
-      ]);
+      await SystemChrome.setPreferredOrientations(_landscapeOnly);
       await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     } else {
       await _restoreSystemUi();
     }
   }
 
+  /// 非全屏只允许竖屏：退出全屏或退出播放页时必须锁定竖屏，
+  /// 否则当前横屏方向会被系统保留，整个 App 都会停在横屏。
   Future<void> _restoreSystemUi() async {
-    await SystemChrome.setPreferredOrientations(<DeviceOrientation>[
-      DeviceOrientation.portraitUp,
-      DeviceOrientation.landscapeLeft,
-      DeviceOrientation.landscapeRight,
-    ]);
+    await SystemChrome.setPreferredOrientations(_portraitOnly);
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   }
 
